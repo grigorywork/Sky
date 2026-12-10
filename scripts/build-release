@@ -14,12 +14,4 @@ fi
 "$gradle" --no-daemon testReleaseUnitTest lintRelease assembleRelease
 
 apk=app/build/outputs/apk/release/app-release.apk
-signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-report=$("$signer" verify --verbose --print-certs "$apk")
-actual=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ { print $2 }' <<<"$report")
-expected=$(< scripts/signing-certificate.sha256)
-if [[ "$actual" != "$expected" ]]; then
-    printf 'Sky: certificate fingerprint mismatch.\n' >&2
-    exit 1
-fi
-printf '%s\nAPK: %s\n' "$report" "$apk"
+./scripts/verify-apk "$apk"

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
+apk=${1:?Pass the path to the Sky APK}
+tools="$ANDROID_HOME/build-tools/35.0.0"
+script_dir=$(dirname -- "${BASH_SOURCE[0]}")
+
+report=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+actual=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ { print $2 }' <<<"$report")
+expected=$(< "$script_dir/signing-certificate.sha256")
+if [[ "$actual" != "$expected" ]]; then
+    printf 'Sky: certificate fingerprint mismatch.\n' >&2
+    exit 1
+fi
+
+metadata=$("$tools/aapt" dump badging "$apk")
+if ! grep -Fq "package: name='com.mss9ln.sky'" <<<"$metadata" ||
+   ! grep -Fq "application-label:'Sky'" <<<"$metadata" ||
+   ! grep -Fq "launchable-activity: name='com.mss9ln.sky.MainActivity'" <<<"$metadata" ||
+   grep -Fq "application-debuggable" <<<"$metadata"; then
+    printf 'Sky: unexpected APK identity, launcher metadata, or debuggable build.\n' >&2
+    exit 1
+fi
+printf '%s\n' "$report"
+awk '/^package:|^sdkVersion:|^targetSdkVersion:|^application-label:/' <<<"$metadata"
+printf 'APK: %s\n' "$apk"
