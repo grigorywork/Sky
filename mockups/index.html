@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sky · Макеты</title>
+<link rel="stylesheet" href="style.css">
+<script src="sky.js" defer></script>
+</head>
+<body>
+<header class="intro">
+  <div><h1>Sky<span>.</span></h1><p>Мобильный сканер документов</p></div>
+  <div class="devices" aria-label="Телефон">
+    <button data-device="samsung" aria-pressed="true">Galaxy S22 Ultra</button>
+    <button data-device="nubia" aria-pressed="false">Nubia Z80 Ultra</button>
+  </div>
+</header>
+<main class="board">
+<section><h2>Съёмка</h2><div class="phone camera">
+  <div class="top"><strong>Sky</strong><button class="circle" data-jump="settings" aria-label="Настройки">⚙</button></div>
+  <div class="view"><div class="paper"></div><div class="corners"><i></i><i></i><i></i><i></i></div></div>
+  <div class="camera-controls">
+    <button class="lens-current" id="open-lenses" aria-expanded="false"></button>
+    <div class="capture"><button id="import" aria-label="Добавить фото">Фото</button><button class="shutter" id="shutter" aria-label="Снять страницу"></button><button id="open-pages" aria-label="Открыть страницы" data-jump="pages"><span aria-hidden="true">2</span></button></div>
+  </div>
+  <section class="sheet" id="lens-sheet" hidden aria-label="Выбор камеры">
+    <div class="sheet-head"><strong>Камера</strong><button class="circle" id="close-lenses" aria-label="Закрыть выбор камеры">×</button></div>
+    <div id="lenses"></div>
+  </section>
+</div></section>
+<section id="pages"><h2>Обработка и PDF</h2><div class="phone editor">
+  <div class="top"><button class="circle" data-jump="open-lenses" aria-label="К съёмке">‹</button><strong>Страницы</strong><button class="circle" id="add-page" aria-label="Добавить страницу">+</button></div>
+  <div class="editor-view"><div class="paper" id="current-paper"></div><div id="empty" hidden>Добавь страницу</div></div>
+  <div class="tools"><button id="rotate" aria-label="Повернуть страницу">↻ Повернуть</button><button id="crop" aria-label="Обрезать страницу" aria-pressed="false">Обрезать</button><button id="remove" aria-label="Удалить страницу">Удалить</button></div>
+  <div class="tools filters" aria-label="Фильтр"><button data-filter="original">Оригинал</button><button data-filter="enhance">Улучшить</button><button data-filter="mono">Ч/Б</button></div>
+  <div class="tools"><button id="left" aria-label="Переместить страницу влево">← Раньше</button><button id="right" aria-label="Переместить страницу вправо">Позже →</button></div><div id="pages-strip" class="pages-strip" aria-label="Страницы документа"></div>
+  <div class="actions"><button id="disk">Яндекс Диск</button><button id="share" aria-label="Поделиться PDF">Поделиться</button><button class="primary" id="save">Сохранить PDF</button></div>
+</div></section>
+<section id="settings"><h2>Настройки</h2><div class="phone settings">
+  <div class="top"><button class="circle" data-jump="open-lenses" aria-label="К съёмке">‹</button><strong>Настройки</strong></div>
+  <div class="settings-content">
+    <details name="settings" open><summary><span class="glyph">◉</span>Камера</summary>
+      <button class="setting-row" data-jump="open-lenses">Объектив <span id="settings-lens"></span></button>
+      <label class="setting-row">Подсказка по краям <input type="checkbox" id="show-guides" checked></label>
+    </details>
+    <details name="settings"><summary><span class="glyph">▤</span>PDF</summary>
+      <label class="setting-row">Размер страницы <select><option>Как у фото</option><option>A4</option></select></label>
+      <label class="setting-row">Качество <select><option>Высокое</option><option>Обычное</option></select></label>
+    </details>
+    <details name="settings"><summary><span class="glyph">◐</span>Внешний вид</summary>
+      <label class="setting-row">Тема <select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+    </details>
+  </div>
+</div></section>
+</main>
+<footer>Интерактивный макет · Съёмка и экспорт показаны на примере</footer>
+<dialog id="result"><form method="dialog"><h2 id="result-title"></h2><p id="result-copy"></p><button class="primary">Готово</button></form></dialog>
+<template id="document"><b>АКТ ПРИЁМА-ПЕРЕДАЧИ</b><small>ПРИЛОЖЕНИЕ К ДОГОВОРУ</small><hr><p>г. Москва <span>«12» ноября 2026 г.</span></p><p>Стороны составили настоящий акт о том, что следующие материалы переданы и приняты в полном объёме.</p><div class="table"><b>Наименование</b><b>Кол-во</b><span>Техническая документация</span><span>1</span><span>Комплект чертежей</span><span>2</span></div><p>Стороны подтверждают комплектность материалов.</p><hr><small>ПОДПИСИ СТОРОН</small></template>
+</body></html>

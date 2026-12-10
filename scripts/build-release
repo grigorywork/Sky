@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
+: "${SKY_KEYSTORE:?Set SKY_KEYSTORE to the Sky signing keystore}"
+: "${SKY_KEY_PASSWORD:?Set SKY_KEY_PASSWORD to the Sky signing password}"
+
+if [[ -x ./gradlew ]]; then
+    gradle=./gradlew
+else
+    gradle="${SKY_GRADLE:-gradle}"
+fi
+"$gradle" --no-daemon testReleaseUnitTest lintRelease assembleRelease
+
+apk=app/build/outputs/apk/release/app-release.apk
+signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+report=$("$signer" verify --verbose --print-certs "$apk")
+actual=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ { print $2 }' <<<"$report")
+expected=$(< scripts/signing-certificate.sha256)
+if [[ "$actual" != "$expected" ]]; then
+    printf 'Sky: certificate fingerprint mismatch.\n' >&2
+    exit 1
+fi
+printf '%s\nAPK: %s\n' "$report" "$apk"
