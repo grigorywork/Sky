@@ -138,6 +138,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
         val clip = intent.clipData
         val uris = explicit.ifEmpty { List(clip?.itemCount ?: 0) { clip?.getItemAt(it)?.uri }.filterNotNull() }
+        if (uris.isNotEmpty()) show(SkyScreen.EDITOR)
         queueImport(uris)
     }
 
