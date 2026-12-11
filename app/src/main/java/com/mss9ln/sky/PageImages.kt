@@ -21,7 +21,13 @@ internal object PageImages {
         return bounds.outWidth > 0 && bounds.outHeight > 0
     }
 
-    fun render(file: File, page: Page, edge: Int, applyFilter: Boolean = false): Bitmap {
+    fun render(
+        file: File,
+        page: Page,
+        edge: Int,
+        applyFilter: Boolean = false,
+        whiteBackground: Boolean = applyFilter,
+    ): Bitmap {
         var bitmap = page.pdfIndex?.let { renderPdf(file, it, edge) } ?: readPhoto(file, edge)
         try {
             if (page.turns != 0) {
@@ -37,13 +43,13 @@ internal object PageImages {
             }
             if (applyFilter) {
                 val matrix = filterMatrix(bitmap, page.filter)
-                if (matrix != null || bitmap.hasAlpha()) {
+                if (matrix != null || (whiteBackground && bitmap.hasAlpha())) {
                     val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
                     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
                         colorFilter = matrix?.let(::ColorMatrixColorFilter)
                     }
                     Canvas(result).apply {
-                        drawColor(Color.WHITE)
+                        if (whiteBackground) drawColor(Color.WHITE)
                         drawBitmap(bitmap, 0f, 0f, paint)
                     }
                     bitmap = bitmap.replaceWith(result)

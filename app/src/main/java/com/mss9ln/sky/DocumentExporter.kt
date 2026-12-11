@@ -135,7 +135,10 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     }
 
     private fun writeImage(page: Page, format: ExportFormat, edge: Int, to: OutputStream) {
-        val bitmap = PageImages.render(store.source(page), page, edge, applyFilter = true)
+        val bitmap = PageImages.render(
+            store.source(page), page, edge,
+            applyFilter = true, whiteBackground = format == ExportFormat.JPEG,
+        )
         try {
             val encoding = if (format == ExportFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
             if (!bitmap.compress(encoding, 94, to)) throw IOException("Изображение не сохранено")
