@@ -36,7 +36,7 @@ internal object PageImages {
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, x, y, right - x, bottom - y))
             }
             if (applyFilter) {
-                val matrix = page.filter.colorMatrix()
+                val matrix = filterMatrix(bitmap, page.filter)
                 if (matrix != null || bitmap.hasAlpha()) {
                     val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
                     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
@@ -54,6 +54,35 @@ internal object PageImages {
             bitmap.recycle()
             throw error
         }
+    }
+
+    fun filterMatrix(bitmap: Bitmap, filter: PageFilter): FloatArray? {
+        if (filter != PageFilter.AUTO) return filter.colorMatrix()
+        val bins = IntArray(256)
+        val columns = minOf(bitmap.width, 24)
+        val rows = minOf(bitmap.height, 24)
+        for (row in 0 until rows) {
+            for (column in 0 until columns) {
+                val pixel = bitmap.getPixel(column * bitmap.width / columns, row * bitmap.height / rows)
+                val intensity = (77 * Color.red(pixel) + 150 * Color.green(pixel) + 29 * Color.blue(pixel)) / 256
+                val alpha = Color.alpha(pixel)
+                val onWhite = (intensity * alpha + 255 * (255 - alpha)) / 255
+                bins[onWhite]++
+            }
+        }
+        val tail = (columns * rows * 0.02f).roundToInt()
+        fun percentile(count: Int): Int {
+            var seen = 0
+            return bins.indexOfFirst {
+                seen += it
+                seen > count
+            }.coerceAtLeast(0)
+        }
+        val dark = percentile(tail)
+        val light = percentile(columns * rows - 1 - tail)
+        if (light - dark < 12) return null
+        val gain = (255f / (light - dark)).coerceAtMost(2f)
+        return filter.colorMatrix(Contrast(gain, -dark * gain))
     }
 
     private fun bounds(file: File) = BitmapFactory.Options().apply {

@@ -2,17 +2,21 @@ package com.mss9ln.sky
 
 import java.util.UUID
 
+internal data class Contrast(val gain: Float, val bias: Float)
+
 internal enum class PageFilter(val label: String) {
     ORIGINAL("Оригинал"), AUTO("Авто"), GRAY("Серый"), MONO("Ч/Б");
 
-    fun colorMatrix(): FloatArray? = when (this) {
+    fun colorMatrix(contrast: Contrast? = null): FloatArray? = when (this) {
         ORIGINAL -> null
-        AUTO -> floatArrayOf(
-            1.26f, 0f, 0f, 0f, -23f,
-            0f, 1.26f, 0f, 0f, -23f,
-            0f, 0f, 1.26f, 0f, -23f,
-            0f, 0f, 0f, 1f, 0f,
-        )
+        AUTO -> contrast?.let { (gain, bias) ->
+            floatArrayOf(
+                gain, 0f, 0f, 0f, bias,
+                0f, gain, 0f, 0f, bias,
+                0f, 0f, gain, 0f, bias,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        }
         GRAY -> luminance(1f, 0f)
         MONO -> luminance(255f, -155f * 255f)
     }

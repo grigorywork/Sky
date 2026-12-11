@@ -61,6 +61,7 @@ internal class SkyPreferences(application: Application) {
 
 internal data class ImportRequest(val uris: List<Uri>)
 internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>)
+internal data class PreparedShare(val uri: Uri, val toDisk: Boolean)
 
 internal class SkyViewModel(private val application: Application) : AndroidViewModel(application) {
     private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
@@ -81,7 +82,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    var shareUri by mutableStateOf<Uri?>(null)
+    var preparedShare by mutableStateOf<PreparedShare?>(null)
         private set
     var settingsBack = SkyScreen.CAMERA
         private set
@@ -252,18 +253,19 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
     }
 
-    fun share() {
+    fun share(toDisk: Boolean) {
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
         val edge = preferences.edge
         task("PDF не подготовлен") {
             val file = withContext(Dispatchers.IO) { exporter.share(selected, edge) }
-            shareUri = FileProvider.getUriForFile(application, application.packageName + ".files", file)
+            val uri = FileProvider.getUriForFile(application, application.packageName + ".files", file)
+            preparedShare = PreparedShare(uri, toDisk)
         }
     }
 
     fun clearShare() {
-        shareUri = null
+        preparedShare = null
     }
 
     fun clearMessage() {

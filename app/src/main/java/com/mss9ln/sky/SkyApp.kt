@@ -63,7 +63,6 @@ internal fun SkyApp(model: SkyViewModel) {
     }
     val snackbar = remember { SnackbarHostState() }
     var lensSheet by rememberSaveable { mutableStateOf(false) }
-    var diskShare by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(isDark, model.screen) {
         val transparent = android.graphics.Color.TRANSPARENT
@@ -118,23 +117,23 @@ internal fun SkyApp(model: SkyViewModel) {
         snackbar.showSnackbar(message)
         if (model.message == message) model.clearMessage()
     }
-    LaunchedEffect(model.shareUri) {
-        val file = model.shareUri ?: return@LaunchedEffect
+    LaunchedEffect(model.preparedShare) {
+        val share = model.preparedShare ?: return@LaunchedEffect
         val send = Intent(Intent.ACTION_SEND).apply {
             type = ExportFormat.PDF.mime
-            putExtra(Intent.EXTRA_STREAM, file)
-            clipData = ClipData.newRawUri("Sky PDF", file)
+            putExtra(Intent.EXTRA_STREAM, share.uri)
+            clipData = ClipData.newRawUri("Sky PDF", share.uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
-            if (diskShare) {
+            if (share.toDisk) {
                 send.setPackage("ru.yandex.disk")
                 context.startActivity(send)
             } else {
                 context.startActivity(Intent.createChooser(send, null))
             }
         } catch (_: ActivityNotFoundException) {
-            if (diskShare) {
+            if (share.toDisk) {
                 model.showMessage("Выберите Яндекс Диск в хранилищах")
                 exportPdf()
             } else {
@@ -160,8 +159,8 @@ internal fun SkyApp(model: SkyViewModel) {
                         onOpen = { openFiles.launch(arrayOf("image/*", "application/pdf")) },
                         onPdf = exportPdf,
                         onImages = exportImages,
-                        onShare = { diskShare = false; model.share() },
-                        onDisk = { diskShare = true; model.share() },
+                        onShare = { model.share(toDisk = false) },
+                        onDisk = { model.share(toDisk = true) },
                     )
                     SkyScreen.CROP -> model.current?.let { page ->
                         CropScreen(

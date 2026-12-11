@@ -266,11 +266,11 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
 @Composable
 private fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
     val result by pageBitmap(file, page, edge)
-    val color = remember(page.filter) {
-        page.filter.colorMatrix()?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
-    }
     val bitmap = result?.getOrNull()
     if (bitmap != null) {
+        val color = remember(bitmap, page.filter) {
+            PageImages.filterMatrix(bitmap, page.filter)?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+        }
         Image(
             bitmap.asImageBitmap(), contentDescription = null, modifier = modifier,
             contentScale = ContentScale.Fit, colorFilter = color,
