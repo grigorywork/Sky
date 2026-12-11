@@ -9,10 +9,10 @@
 </head>
 <body>
 <header class="intro">
-  <div><h1>Sky<span>.</span></h1><p>Мобильный сканер документов</p></div>
-  <div class="devices" aria-label="Телефон">
-    <button data-device="samsung" aria-pressed="true">Galaxy S22 Ultra</button>
-    <button data-device="nubia" aria-pressed="false">Nubia Z80 Ultra</button>
+  <h1>Sky<span>.</span></h1>
+  <div role="group" aria-label="Набор камер для макета">
+    <button data-camera-profile="single" aria-pressed="false">Одна камера</button>
+    <button data-camera-profile="multiple" aria-pressed="true">Несколько камер</button>
   </div>
 </header>
 <main class="board">
@@ -28,20 +28,29 @@
     <div id="lenses"></div>
   </section>
 </div></section>
-<section id="pages"><h2>Обработка и PDF</h2><div class="phone editor">
+<section id="pages"><h2>Страницы</h2><div class="phone editor">
   <div class="top"><button class="circle" data-jump="open-lenses" aria-label="К съёмке">‹</button><strong>Страницы</strong><button class="circle" id="add-page" aria-label="Добавить страницу">+</button></div>
   <div class="editor-view"><div class="paper" id="current-paper"></div><div id="empty" hidden>Добавь страницу</div></div>
   <div class="tools"><button id="rotate" aria-label="Повернуть страницу">↻ Повернуть</button><button id="crop" aria-label="Обрезать страницу" aria-pressed="false">Обрезать</button><button id="remove" aria-label="Удалить страницу">Удалить</button></div>
   <div class="tools filters" aria-label="Фильтр"><button data-filter="original">Оригинал</button><button data-filter="enhance">Улучшить</button><button data-filter="mono">Ч/Б</button></div>
   <div class="tools"><button id="left" aria-label="Переместить страницу влево">← Раньше</button><button id="right" aria-label="Переместить страницу вправо">Позже →</button></div><div id="pages-strip" class="pages-strip" aria-label="Страницы документа"></div>
-  <div class="actions"><button id="disk">Яндекс Диск</button><button id="share" aria-label="Поделиться PDF">Поделиться</button><button class="primary" id="save">Сохранить PDF</button></div>
+  <div class="actions">
+    <button class="primary" id="save">Сохранить PDF</button>
+    <div class="export-more" id="export-more">
+      <button class="icon-button" id="more" aria-label="Ещё" aria-expanded="false" aria-controls="export-menu">⋯</button>
+      <div class="export-menu" id="export-menu" hidden>
+        <button id="share">Поделиться</button>
+        <button id="disk">Яндекс Диск</button>
+      </div>
+    </div>
+  </div>
 </div></section>
 <section id="settings"><h2>Настройки</h2><div class="phone settings">
   <div class="top"><button class="circle" data-jump="open-lenses" aria-label="К съёмке">‹</button><strong>Настройки</strong></div>
   <div class="settings-content">
     <details name="settings" open><summary><span class="glyph">◉</span>Камера</summary>
       <button class="setting-row" data-jump="open-lenses">Объектив <span id="settings-lens"></span></button>
-      <label class="setting-row">Подсказка по краям <input type="checkbox" id="show-guides" checked></label>
+      <label class="setting-row">Рамка <input type="checkbox" id="show-guides" checked></label>
     </details>
     <details name="settings"><summary><span class="glyph">▤</span>PDF</summary>
       <label class="setting-row">Размер страницы <select><option>Как у фото</option><option>A4</option></select></label>
@@ -53,7 +62,7 @@
   </div>
 </div></section>
 </main>
-<footer>Интерактивный макет · Съёмка и экспорт показаны на примере</footer>
+<footer>Камера и экспорт — демо</footer>
 <dialog id="result"><form method="dialog"><h2 id="result-title"></h2><p id="result-copy"></p><button class="primary">Готово</button></form></dialog>
-<template id="document"><b>АКТ ПРИЁМА-ПЕРЕДАЧИ</b><small>ПРИЛОЖЕНИЕ К ДОГОВОРУ</small><hr><p>г. Москва <span>«12» ноября 2026 г.</span></p><p>Стороны составили настоящий акт о том, что следующие материалы переданы и приняты в полном объёме.</p><div class="table"><b>Наименование</b><b>Кол-во</b><span>Техническая документация</span><span>1</span><span>Комплект чертежей</span><span>2</span></div><p>Стороны подтверждают комплектность материалов.</p><hr><small>ПОДПИСИ СТОРОН</small></template>
+<template id="document"><b>АКТ ПРИЁМА-ПЕРЕДАЧИ</b><small>ПРИЛОЖЕНИЕ К ДОГОВОРУ</small><hr><p>г. Москва <span>12 ноября 2026 г.</span></p><div class="table"><b>Наименование</b><b>Кол-во</b><span>Документация</span><span>1</span><span>Чертежи</span><span>2</span></div><p>Материалы приняты.</p><hr><small>ПОДПИСИ СТОРОН</small></template>
 </body></html>

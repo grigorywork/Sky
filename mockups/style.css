@@ -24,3 +24,8 @@ footer{margin-top:20px;font-size:13px}
 .icon-button{display:inline-grid;place-items:center;width:48px;min-height:48px;padding:0}
 .icon-button svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2.9;stroke-linecap:round;stroke-linejoin:round}
 #open-pages{min-width:48px;font-weight:700}
+.actions button{min-height:48px}
+.export-more{position:relative}
+#more{font-size:23px}
+.export-menu{position:absolute;z-index:2;bottom:calc(100% + 6px);right:0;min-width:144px;display:grid;gap:4px;padding:6px;border-radius:18px;background:var(--panel);box-shadow:0 6px 26px #22173735}
+.export-menu button{text-align:left;white-space:nowrap}

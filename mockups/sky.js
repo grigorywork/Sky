@@ -1,20 +1,21 @@
 const get = id => document.getElementById(id);
-const cameras = {
-  samsung: ['0,6× · Сверхширокая', '1× · Основная', '3× · Теле', '10× · Теле', 'Фронтальная'],
-  nubia: ['18 мм · Сверхширокая', '35 мм · Основная', 'Телеобъектив', 'Фронтальная']
+const cameraProfiles = {
+  single: ['1× · Основная'],
+  multiple: ['1× · Основная', '0,6× · Сверхширокая', '3× · Теле', '10× · Теле', 'Фронтальная']
 };
-let device = 'samsung';
-let lens = 1;
+let profile = 'multiple';
+let lens = 0;
 function showLenses(open) {
   get('lens-sheet').hidden = !open;
   get('open-lenses').setAttribute('aria-expanded', open);
 }
 function renderLenses() {
-  document.querySelectorAll('[data-device]').forEach(button =>
-    button.setAttribute('aria-pressed', button.dataset.device === device));
-  get('open-lenses').textContent = cameras[device][lens] + ' ⌄';
-  get('settings-lens').textContent = cameras[device][lens];
-  get('lenses').replaceChildren(...cameras[device].map((name, index) => {
+  document.querySelectorAll('[data-camera-profile]').forEach(button =>
+    button.setAttribute('aria-pressed', button.dataset.cameraProfile === profile));
+  const cameras = cameraProfiles[profile];
+  get('open-lenses').textContent = cameras[lens] + ' ⌄';
+  get('settings-lens').textContent = cameras[lens];
+  get('lenses').replaceChildren(...cameras.map((name, index) => {
     const button = document.createElement('button');
     button.className = 'lens';
     button.textContent = name + (lens === index ? ' ✓' : '');
@@ -23,8 +24,8 @@ function renderLenses() {
     return button;
   }));
 }
-document.querySelectorAll('[data-device]').forEach(button => {
-  button.onclick = () => { device = button.dataset.device; lens = 1; renderLenses(); };
+document.querySelectorAll('[data-camera-profile]').forEach(button => {
+  button.onclick = () => { profile = button.dataset.cameraProfile; lens = 0; renderLenses(); };
 });
 get('open-lenses').onclick = () => showLenses(get('lens-sheet').hidden);
 get('close-lenses').onclick = () => { showLenses(false); get('open-lenses').focus(); };
@@ -63,7 +64,8 @@ function renderPages() {
   get('empty').hidden = !!page;
   get('open-pages').querySelector('span').textContent = pages.length;
   get('open-pages').setAttribute('aria-label', 'Открыть страницы: ' + pages.length);
-  ['rotate','crop','remove','share','save','disk'].forEach(id => { get(id).disabled = !page; });
+  ['rotate','crop','remove','more','share','save','disk'].forEach(id => { get(id).disabled = !page; });
+  if (!page) showExportMenu(false);
   get('left').disabled = !page || index === 0;
   get('right').disabled = !page || index + 1 === pages.length;
   filters.forEach(button => {
@@ -105,12 +107,29 @@ get('remove').onclick = () => { pages.splice(index, 1); index = Math.max(0, Math
 get('left').onclick = () => move(index, index - 1);
 get('right').onclick = () => move(index, index + 1);
 filters.forEach(button => { button.onclick = () => { pages[index].filter = button.dataset.filter; renderPages(); }; });
-const exportLabels = {save:'Сохранить PDF', share:'Поделиться PDF', disk:'Сохранить на Яндекс Диск'};
+function showExportMenu(open) {
+  get('export-menu').hidden = !open;
+  get('more').setAttribute('aria-expanded', open);
+}
+get('more').onclick = () => showExportMenu(get('export-menu').hidden);
+document.addEventListener('click', event => {
+  if (!get('export-more').contains(event.target)) showExportMenu(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !get('export-menu').hidden) {
+    showExportMenu(false);
+    get('more').focus();
+  }
+});
+const exportLabels = {save:'Сохранить PDF', share:'Поделиться', disk:'Яндекс Диск'};
 Object.entries(exportLabels).forEach(([id, label]) => {
   get(id).onclick = () => {
+    if (id !== 'save') {
+      showExportMenu(false);
+      get('more').focus();
+    }
     get('result-title').textContent = label;
-    get('result-copy').textContent = 'Документ.pdf · Страниц: ' + pages.length +
-      (id === 'disk' ? ' · Выбор папки на Диске' : '');
+    get('result-copy').textContent = 'Документ.pdf · ' + pages.length + ' стр.';
     get('result').showModal();
   };
 });
@@ -125,7 +144,6 @@ const icons = {
   crop: 'M7 3v14h14M3 7h14v14',
   remove: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5',
   import: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01',
-  share: 'M12 15V3m-4 4 4-4 4 4M5 12v8h14v-8',
   close: 'm6 6 12 12M18 6 6 18',
   add: 'M12 5v14M5 12h14',
   settings: 'M4 7h16M4 17h16M8 4v6m8 4v6'
@@ -141,7 +159,7 @@ function applyIcon(button, path) {
   button.replaceChildren(svg);
   button.classList.add('icon-button');
 }
-for (const id of ['left', 'right', 'rotate', 'crop', 'remove', 'import', 'share']) {
+for (const id of ['left', 'right', 'rotate', 'crop', 'remove', 'import']) {
   applyIcon(get(id), icons[id]);
 }
 applyIcon(get('close-lenses'), icons.close);
