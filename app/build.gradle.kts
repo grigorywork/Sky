@@ -18,8 +18,8 @@ android {
         applicationId = "com.mss9ln.sky"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -36,7 +36,7 @@ android {
             signingConfig = signingConfigs.getByName("sky")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -52,5 +52,13 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.01.00"))
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    constraints {
+        implementation("org.bouncycastle:bcprov-jdk15to18:1.83")
+        implementation("org.bouncycastle:bcpkix-jdk15to18:1.83")
+        implementation("org.bouncycastle:bcutil-jdk15to18:1.83")
+    }
 }

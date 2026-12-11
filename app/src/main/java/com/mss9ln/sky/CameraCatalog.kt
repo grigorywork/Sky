@@ -1,0 +1,107 @@
+package com.mss9ln.sky
+
+import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraAccessException
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.Build
+import android.util.Size
+import java.util.Locale
+import kotlin.math.abs
+
+internal data class Lens(
+    val cameraId: String,
+    val physicalId: String?,
+    val facing: Int,
+    val orientation: Int,
+    val sensorFocal: Float?,
+    val preview: Size,
+    val jpeg: Size,
+    val autofocus: Boolean,
+    val title: String = "",
+) {
+    val id get() = if (physicalId == null) cameraId else cameraId + "/" + physicalId
+    val isFront get() = facing == CameraCharacteristics.LENS_FACING_FRONT
+}
+
+internal object CameraCatalog {
+    fun read(context: Context): List<Lens> {
+        val manager = context.getSystemService(CameraManager::class.java)
+        val topLevel = manager.cameraIdList.toList()
+        val logical = topLevel.mapNotNull { id -> read(manager, id, null) }
+        val main = logical.firstOrNull { it.facing == CameraCharacteristics.LENS_FACING_BACK }
+        val physical = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            logical.flatMap { parent ->
+                val ids = try {
+                    manager.getCameraCharacteristics(parent.cameraId).physicalCameraIds
+                } catch (_: CameraAccessException) {
+                    emptySet()
+                }
+                ids.sorted().filterNot(topLevel::contains).mapNotNull { physicalId ->
+                    read(manager, parent.cameraId, physicalId)
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val reference = main?.sensorFocal
+        return (logical + physical).filterNot { lens ->
+            val focal = lens.sensorFocal
+            lens.physicalId != null && lens.cameraId == main?.cameraId &&
+                lens.facing == main?.facing && focal != null && reference != null &&
+                abs(focal / reference - 1f) < 0.08f
+        }.mapIndexed { index, lens ->
+            val ratio = if (reference != null) lens.sensorFocal?.div(reference) else null
+            val title = when {
+                lens.id == main?.id -> "1× · Основная"
+                lens.isFront -> "Фронтальная"
+                ratio == null -> "Камера " + (index + 1)
+                else -> {
+                    val zoom = String.format(Locale.forLanguageTag("ru"), "%.1f", ratio).removeSuffix(",0")
+                    when {
+                        ratio < 0.85f -> zoom + "× · Сверхширокая"
+                        ratio > 1.25f -> zoom + "× · Теле"
+                        else -> zoom + "× · Камера"
+                    }
+                }
+            }
+            lens.copy(title = title)
+        }
+    }
+
+    private fun read(manager: CameraManager, id: String, physical: String?): Lens? {
+        val characteristics = try {
+            manager.getCameraCharacteristics(physical ?: id)
+        } catch (_: IllegalArgumentException) {
+            return null
+        } catch (_: CameraAccessException) {
+            return null
+        }
+        val capabilities = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toList().orEmpty()
+        if (CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in capabilities) return null
+        val formats = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+        val photos = formats.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        val jpeg = photos.filter { it.pixels <= 12_500_000 }.maxByOrNull { it.pixels }
+            ?: photos.minByOrNull { it.pixels } ?: return null
+        val previews = formats.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
+        val preview = previews.filter { it.pixels <= 1920 * 1080 }
+            .minWithOrNull(compareBy<Size> { abs(it.aspect - jpeg.aspect) }.thenByDescending { it.pixels })
+            ?: previews.minByOrNull { it.pixels } ?: return null
+        val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
+        val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        return Lens(
+            id, physical,
+            characteristics.get(CameraCharacteristics.LENS_FACING) ?: return null,
+            characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
+            if (sensor != null && sensor > 0f && focal != null) focal * 36f / sensor else null,
+            preview, jpeg,
+            characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                ?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,
+        )
+    }
+
+    private val Size.aspect get() = width.toFloat() / height
+    private val Size.pixels get() = width.toLong() * height
+}

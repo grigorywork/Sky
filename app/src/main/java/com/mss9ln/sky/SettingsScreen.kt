@@ -1,0 +1,133 @@
+package com.mss9ln.sky
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun SettingsScreen(
+    preferences: SkyPreferences,
+    lensName: String,
+    onBack: () -> Unit,
+    onLenses: () -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf("Камера") }
+    var about by rememberSaveable { mutableStateOf(false) }
+    var themes by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "Назад", onClick = onBack)
+            Text("Настройки", style = MaterialTheme.typography.titleLarge)
+        }
+        SettingsGroup("Камера", open, { open = it }) {
+            Setting("Объектив", onClick = onLenses) { Text(lensName) }
+            Setting("Рамка", onClick = preferences::toggleGuides) {
+                Switch(checked = preferences.guides, onCheckedChange = null)
+            }
+        }
+        SettingsGroup("PDF", open, { open = it }) {
+            Setting("Качество", onClick = preferences::toggleQuality) {
+                Text(if (preferences.quality) "Высокое" else "Обычное")
+            }
+        }
+        SettingsGroup("Внешний вид", open, { open = it }) {
+            Box {
+                Setting("Тема", onClick = { themes = true }) { Text(preferences.appearance.title) }
+                DropdownMenu(expanded = themes, onDismissRequest = { themes = false }) {
+                    Appearance.entries.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.title) }, onClick = {
+                            preferences.chooseAppearance(option)
+                            themes = false
+                        })
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { about = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.about))
+        }
+    }
+
+    if (about) {
+        AlertDialog(
+            onDismissRequest = { about = false },
+            title = { Text(stringResource(R.string.app_name)) },
+            text = { Text(stringResource(R.string.author)) },
+            confirmButton = {
+                TextButton(onClick = { about = false }) { Text(stringResource(R.string.done)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroup(
+    title: String,
+    open: String,
+    toggle: (String) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val expanded = title == open
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Setting(title, onClick = { toggle(if (expanded) "" else title) }) {
+            Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null)
+        }
+        AnimatedVisibility(expanded) { Column { content() } }
+    }
+}
+
+@Composable
+private fun Setting(label: String, onClick: () -> Unit, value: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        value()
+    }
+}

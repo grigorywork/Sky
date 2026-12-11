@@ -1,0 +1,137 @@
+package com.mss9ln.sky
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.exifinterface.media.ExifInterface
+import java.io.File
+import java.io.IOException
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+internal object PageImages {
+    fun isImage(file: File): Boolean {
+        val bounds = bounds(file)
+        return bounds.outWidth > 0 && bounds.outHeight > 0
+    }
+
+    fun render(file: File, page: Page, edge: Int, applyFilter: Boolean = false): Bitmap {
+        var bitmap = page.pdfIndex?.let { renderPdf(file, it, edge) } ?: readPhoto(file, edge)
+        try {
+            if (page.turns != 0) {
+                val rotation = Matrix().apply { setRotate(page.turns * 90f) }
+                bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
+            }
+            if (page.crop != Crop.Full) {
+                val x = (page.crop.left * bitmap.width).roundToInt().coerceIn(0, bitmap.width - 1)
+                val y = (page.crop.top * bitmap.height).roundToInt().coerceIn(0, bitmap.height - 1)
+                val right = (page.crop.right * bitmap.width).roundToInt().coerceIn(x + 1, bitmap.width)
+                val bottom = (page.crop.bottom * bitmap.height).roundToInt().coerceIn(y + 1, bitmap.height)
+                bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, x, y, right - x, bottom - y))
+            }
+            if (applyFilter) {
+                val matrix = page.filter.colorMatrix()
+                if (matrix != null || bitmap.hasAlpha()) {
+                    val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                    val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                        colorFilter = matrix?.let(::ColorMatrixColorFilter)
+                    }
+                    Canvas(result).apply {
+                        drawColor(Color.WHITE)
+                        drawBitmap(bitmap, 0f, 0f, paint)
+                    }
+                    bitmap = bitmap.replaceWith(result)
+                }
+            }
+            return bitmap
+        } catch (error: Exception) {
+            bitmap.recycle()
+            throw error
+        }
+    }
+
+    private fun bounds(file: File) = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+        BitmapFactory.decodeFile(file.path, this)
+    }
+
+    private fun readPhoto(file: File, edge: Int): Bitmap {
+        val options = bounds(file)
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        val longest = max(options.outWidth, options.outHeight)
+        while (longest / options.inSampleSize > edge * 1.35f) options.inSampleSize *= 2
+        var bitmap = BitmapFactory.decodeFile(file.path, options) ?: throw IOException("Фото не открывается")
+        val scale = edge.toFloat() / max(bitmap.width, bitmap.height)
+        if (scale < 1f) {
+            bitmap = bitmap.replaceWith(Bitmap.createScaledBitmap(
+                bitmap, max(1, (bitmap.width * scale).roundToInt()), max(1, (bitmap.height * scale).roundToInt()), true,
+            ))
+        }
+
+        val orientation = try {
+            ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } catch (_: IOException) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val transform = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                transform.setRotate(90f)
+                transform.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                transform.setRotate(-90f)
+                transform.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(-90f)
+        }
+        if (!transform.isIdentity) {
+            bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true))
+        }
+        return bitmap
+    }
+
+    private fun renderPdf(file: File, index: Int, edge: Int): Bitmap {
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try {
+            PdfRenderer(descriptor)
+        } catch (error: Exception) {
+            descriptor.close()
+            throw error
+        }
+        return renderer.use {
+            renderer.openPage(index).use { page ->
+                val scale = edge.toFloat() / max(page.width, page.height)
+                val bitmap = Bitmap.createBitmap(
+                    max(1, (page.width * scale).roundToInt()),
+                    max(1, (page.height * scale).roundToInt()),
+                    Bitmap.Config.ARGB_8888,
+                )
+                try {
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
+                } catch (error: Exception) {
+                    bitmap.recycle()
+                    throw error
+                }
+            }
+        }
+    }
+
+    private fun Bitmap.replaceWith(replacement: Bitmap): Bitmap {
+        if (this !== replacement) recycle()
+        return replacement
+    }
+}

@@ -1,0 +1,62 @@
+package com.mss9ln.sky
+
+import java.util.UUID
+
+internal enum class PageFilter(val label: String) {
+    ORIGINAL("Оригинал"), AUTO("Авто"), GRAY("Серый"), MONO("Ч/Б");
+
+    fun colorMatrix(): FloatArray? = when (this) {
+        ORIGINAL -> null
+        AUTO -> floatArrayOf(
+            1.26f, 0f, 0f, 0f, -23f,
+            0f, 1.26f, 0f, 0f, -23f,
+            0f, 0f, 1.26f, 0f, -23f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        GRAY -> luminance(1f, 0f)
+        MONO -> luminance(255f, -155f * 255f)
+    }
+
+    private fun luminance(contrast: Float, bias: Float): FloatArray {
+        val red = 0.299f * contrast
+        val green = 0.587f * contrast
+        val blue = 0.114f * contrast
+        return floatArrayOf(
+            red, green, blue, 0f, bias,
+            red, green, blue, 0f, bias,
+            red, green, blue, 0f, bias,
+            0f, 0f, 0f, 1f, 0f,
+        )
+    }
+}
+
+internal data class Crop(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+) {
+    init {
+        require(left >= 0f && right <= 1f && left < right)
+        require(top >= 0f && bottom <= 1f && top < bottom)
+    }
+
+    fun rotateClockwise() = Crop(1f - bottom, left, 1f - top, right)
+
+    companion object {
+        val Full = Crop()
+    }
+}
+
+internal data class Page(
+    val source: String,
+    val pdfIndex: Int? = null,
+    val id: String = UUID.randomUUID().toString(),
+    val turns: Int = 0,
+    val crop: Crop = Crop.Full,
+    val filter: PageFilter = PageFilter.ORIGINAL,
+) {
+    val preservesPdf get() = pdfIndex != null && crop == Crop.Full && filter == PageFilter.ORIGINAL
+
+    fun rotate() = copy(turns = (turns + 1) % 4, crop = crop.rotateClockwise())
+}

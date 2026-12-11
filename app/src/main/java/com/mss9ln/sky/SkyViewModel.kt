@@ -1,0 +1,301 @@
+package com.mss9ln.sky
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+internal enum class SkyScreen { CAMERA, EDITOR, CROP, SETTINGS }
+internal enum class Appearance(val title: String) {
+    SYSTEM("Системная"), LIGHT("Светлая"), DARK("Тёмная"),
+}
+
+internal class SkyPreferences(application: Application) {
+    private val saved = application.getSharedPreferences("settings", 0)
+
+    var guides by mutableStateOf(saved.getBoolean("guides", true))
+        private set
+    var quality by mutableStateOf(saved.getBoolean("quality", true))
+        private set
+    var appearance by mutableStateOf(
+        Appearance.entries.find { it.name == saved.getString("appearance", null) } ?: Appearance.SYSTEM,
+    )
+        private set
+    var lens by mutableStateOf(saved.getString("lens", null))
+        private set
+
+    val edge get() = if (quality) 2200 else 1500
+
+    fun toggleGuides() {
+        guides = !guides
+        saved.edit().putBoolean("guides", guides).apply()
+    }
+
+    fun toggleQuality() {
+        quality = !quality
+        saved.edit().putBoolean("quality", quality).apply()
+    }
+
+    fun chooseAppearance(value: Appearance) {
+        appearance = value
+        saved.edit().putString("appearance", value.name).apply()
+    }
+
+    fun chooseLens(value: String) {
+        lens = value
+        saved.edit().putString("lens", value).apply()
+    }
+}
+
+internal data class ImportRequest(val uris: List<Uri>)
+internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>)
+
+internal class SkyViewModel(private val application: Application) : AndroidViewModel(application) {
+    private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
+    private val exporter = DocumentExporter(store, application.cacheDir)
+    val preferences = SkyPreferences(application)
+
+    var screen by mutableStateOf(SkyScreen.CAMERA)
+        private set
+    var pages by mutableStateOf<List<Page>>(emptyList())
+        private set
+    var selection by mutableStateOf<String?>(null)
+        private set
+    var pendingImport by mutableStateOf<ImportRequest?>(null)
+        private set
+    var pendingExport by mutableStateOf<ExportRequest?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    var shareUri by mutableStateOf<Uri?>(null)
+        private set
+    var settingsBack = SkyScreen.CAMERA
+        private set
+    var cameraBack = false
+        private set
+    private var replacement: String? = null
+    private var failedLoad = false
+
+    val current get() = pages.find { it.id == selection }
+
+    init {
+        PDFBoxResourceLoader.init(application)
+        task("Черновик не открылся", onError = { failedLoad = true }) {
+            pages = withContext(Dispatchers.IO) { store.load() }
+            selection = pages.firstOrNull()?.id
+        }
+    }
+
+    fun source(page: Page) = store.source(page)
+
+    fun show(destination: SkyScreen) {
+        if (destination == SkyScreen.SETTINGS) settingsBack = screen
+        if (destination != SkyScreen.SETTINGS) replacement = null
+        cameraBack = false
+        screen = destination
+    }
+
+    fun showAddPage() {
+        show(SkyScreen.CAMERA)
+        cameraBack = true
+    }
+
+    fun showReplacement() {
+        replacement = selection ?: return
+        cameraBack = true
+        screen = SkyScreen.CAMERA
+    }
+
+    fun backFromCamera() {
+        replacement = null
+        show(SkyScreen.EDITOR)
+    }
+
+    fun select(id: String) {
+        if (pages.any { it.id == id }) selection = id
+    }
+
+    fun incoming(intent: Intent) {
+        val explicit = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        val clip = intent.clipData
+        val uris = explicit.ifEmpty { List(clip?.itemCount ?: 0) { clip?.getItemAt(it)?.uri }.filterNotNull() }
+        queueImport(uris)
+    }
+
+    fun queueImport(uris: List<Uri>) {
+        if (uris.isNotEmpty()) pendingImport = ImportRequest(uris.distinct())
+    }
+
+    fun cancelImport() {
+        pendingImport = null
+    }
+
+    fun import(add: Boolean) {
+        val request = pendingImport ?: return
+        if (!canEdit()) return
+        pendingImport = null
+        val existing = pages
+        task("Файл не открылся") {
+            val merged = withContext(Dispatchers.IO) {
+                val imported = store.import(application.contentResolver, request.uris)
+                val result = if (add) existing + imported else imported
+                store.save(result)
+                result to imported.first().id
+            }
+            pages = merged.first
+            selection = merged.second
+            show(SkyScreen.EDITOR)
+        }
+    }
+
+    fun captured(file: File) {
+        if (!canEdit()) {
+            file.delete()
+            return
+        }
+        val replaceId = replacement
+        val existing = pages
+        replacement = null
+        task("Фото не сохранилось") {
+            val next = withContext(Dispatchers.IO) {
+                val captured = store.capture(file)
+                val result = if (existing.any { it.id == replaceId }) {
+                    existing.map { if (it.id == replaceId) captured.copy(id = it.id) else it }
+                } else {
+                    existing + captured
+                }
+                store.save(result)
+                result to (replaceId?.takeIf { id -> result.any { it.id == id } } ?: captured.id)
+            }
+            pages = next.first
+            selection = next.second
+            show(SkyScreen.EDITOR)
+        }
+    }
+
+    fun rotate() = edit { it.rotate() }
+    fun filter(filter: PageFilter) = edit { it.copy(filter = filter) }
+    fun crop(crop: Crop) = edit { it.copy(crop = crop) }
+
+    fun remove() {
+        val index = pages.indexOfFirst { it.id == selection }
+        if (index < 0) return
+        val result = pages.toMutableList().apply { removeAt(index) }
+        update(result, result.getOrNull(index.coerceAtMost(result.lastIndex))?.id)
+    }
+
+    fun move(id: String, by: Int) {
+        val from = pages.indexOfFirst { it.id == id }
+        if (from !in pages.indices) return
+        val to = (from + by).coerceIn(0, pages.lastIndex)
+        if (from == to) return
+        val result = pages.toMutableList().apply { add(to, removeAt(from)) }
+        update(result, id)
+    }
+
+    private fun edit(transform: (Page) -> Page) {
+        val id = current?.id ?: return
+        update(pages.map { if (it.id == id) transform(it) else it }, id)
+    }
+
+    private fun update(result: List<Page>, selected: String?) {
+        if (!canEdit() || result == pages) return
+        val previous = pages
+        val previousSelection = selection
+        pages = result
+        selection = selected
+        task("Правка не сохранилась", onError = {
+            pages = previous
+            selection = previousSelection
+        }) {
+            withContext(Dispatchers.IO) { store.save(result) }
+        }
+    }
+
+    fun stageExport(format: ExportFormat, all: Boolean): Boolean {
+        if (!canEdit()) return false
+        val target = if (all) pages else listOfNotNull(current)
+        if (target.isEmpty()) return false
+        pendingExport = ExportRequest(format, target)
+        return true
+    }
+
+    fun finishExport(uri: Uri?, intoFolder: Boolean = false) {
+        val request = pendingExport ?: return
+        pendingExport = null
+        if (uri == null) return
+        task("Экспорт не завершён") {
+            val edge = preferences.edge
+            withContext(Dispatchers.IO) {
+                if (intoFolder) exporter.saveImages(application.contentResolver, uri, request.pages, request.format, edge)
+                else exporter.save(application.contentResolver, uri, request.pages, request.format, edge)
+            }
+            message = if (intoFolder) "Страницы сохранены" else "Файл сохранён"
+        }
+    }
+
+    fun share() {
+        if (!canEdit() || pages.isEmpty()) return
+        val selected = pages
+        val edge = preferences.edge
+        task("PDF не подготовлен") {
+            val file = withContext(Dispatchers.IO) { exporter.share(selected, edge) }
+            shareUri = FileProvider.getUriForFile(application, application.packageName + ".files", file)
+        }
+    }
+
+    fun clearShare() {
+        shareUri = null
+    }
+
+    fun clearMessage() {
+        message = null
+    }
+
+    fun showMessage(text: String) {
+        message = text
+    }
+
+    private fun canEdit(): Boolean {
+        if (failedLoad) {
+            message = "Черновик не открылся"
+            return false
+        }
+        return !busy && pendingExport == null
+    }
+
+    private fun task(errorText: String, onError: () -> Unit = {}, block: suspend () -> Unit) {
+        busy = true
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                onError()
+                message = if (error is ImportError) error.message else errorText
+                android.util.Log.w("Sky", errorText, error)
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
