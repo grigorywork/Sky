@@ -42,6 +42,8 @@ private val LightColors = lightColorScheme(
     primary = Color(0xFF1765AE),
     primaryContainer = Color(0xFFDCEEFF),
     onPrimaryContainer = Color(0xFF06335C),
+    secondaryContainer = Color(0xFFDFEBF8),
+    onSecondaryContainer = Color(0xFF233F5A),
     surface = Color(0xFFF3F8FD),
     surfaceVariant = Color(0xFFE4ECF6),
 )
@@ -49,6 +51,8 @@ private val DarkColors = darkColorScheme(
     primary = Color(0xFF9DCEFF),
     primaryContainer = Color(0xFF123D64),
     onPrimaryContainer = Color(0xFFDBEEFF),
+    secondaryContainer = Color(0xFF2A4762),
+    onSecondaryContainer = Color(0xFFE2EFFF),
     surface = Color(0xFF122132),
     surfaceVariant = Color(0xFF263B50),
 )
@@ -188,7 +192,10 @@ internal fun SkyApp(model: SkyViewModel) {
                         Modifier.align(Alignment.TopCenter).safeDrawingPadding().fillMaxWidth(),
                     )
                 }
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 78.dp))
+                SnackbarHost(
+                    snackbar,
+                    Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 62.dp, start = 8.dp, end = 8.dp),
+                )
             }
         }
 
