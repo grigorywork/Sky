@@ -56,6 +56,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    testImplementation("junit:junit:4.13.2")
     constraints {
         implementation("org.bouncycastle:bcprov-jdk15to18:1.83")
         implementation("org.bouncycastle:bcpkix-jdk15to18:1.83")
