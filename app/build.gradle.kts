@@ -6,6 +6,9 @@ plugins {
 
 val keystore = providers.environmentVariable("SKY_KEYSTORE")
 val password = providers.environmentVariable("SKY_KEY_PASSWORD")
+providers.gradleProperty("skyBuildDirectory").orNull?.let {
+    layout.buildDirectory.set(file(it))
+}
 
 android {
     namespace = "com.mss9ln.sky"

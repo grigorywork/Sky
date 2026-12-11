@@ -6,7 +6,12 @@ apk=${1:?Pass the path to the Sky APK}
 tools="$ANDROID_HOME/build-tools/35.0.0"
 script_dir=$(dirname -- "${BASH_SOURCE[0]}")
 
-report=$("$tools/apksigner" verify --verbose --print-certs "$apk")
+report=$("$tools/apksigner" verify --verbose --print-certs --in "$apk")
+if ! grep -Fxq 'Number of signers: 1' <<<"$report"; then
+    printf 'Sky: expected exactly one APK signer.\n' >&2
+    exit 1
+fi
+
 actual=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ { print $2 }' <<<"$report")
 expected=$(< "$script_dir/signing-certificate.sha256")
 if [[ "$actual" != "$expected" ]]; then
@@ -15,10 +20,10 @@ if [[ "$actual" != "$expected" ]]; then
 fi
 
 metadata=$("$tools/aapt" dump badging "$apk")
-if ! grep -Fq "package: name='com.mss9ln.sky'" <<<"$metadata" ||
-   ! grep -Fq "application-label:'Sky'" <<<"$metadata" ||
-   ! grep -Fq "launchable-activity: name='com.mss9ln.sky.MainActivity'" <<<"$metadata" ||
-   grep -Fq "application-debuggable" <<<"$metadata"; then
+if ! grep -Eq "^package: name='com\.mss9ln\.sky'( |$)" <<<"$metadata" ||
+   ! grep -Fxq "application-label:'Sky'" <<<"$metadata" ||
+   ! grep -Eq "^launchable-activity: name='com\.mss9ln\.sky\.MainActivity'( |$)" <<<"$metadata" ||
+   grep -Eq '^application-debuggable( |$)' <<<"$metadata"; then
     printf 'Sky: unexpected APK identity, launcher metadata, or debuggable build.\n' >&2
     exit 1
 fi

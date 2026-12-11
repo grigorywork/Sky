@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+export ANDROID_HOME="$fixture/sdk"
+export SKY_GRADLE="$fixture/gradle"
+export SKY_KEYSTORE="$fixture/unused-keystore"
+export SKY_KEY_PASSWORD=fixture
+export SKY_TEST_FINGERPRINT
+SKY_TEST_FINGERPRINT=$(< scripts/signing-certificate.sha256)
+
+tools="$ANDROID_HOME/build-tools/35.0.0"
+mkdir -p -- "$tools" "$fixture/scripts" "$fixture/dist"
+cp -- scripts/{build-release,verify-apk,signing-certificate.sha256} "$fixture/scripts/"
+
+cat > "$SKY_GRADLE" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+staging=${2#-PskyBuildDirectory=}
+[[ "$staging" == "$PWD/dist/.build."* && -d "$staging" ]]
+[[ "$SKY_TEST_CASE" != build-failure ]]
+mkdir -p -- "$staging/outputs/apk/release"
+printf '%s\n' "$SKY_TEST_CASE" > "$staging/outputs/apk/release/app-release.apk"
+STUB
+
+cat > "$tools/apksigner" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+test_case=$(< "${@: -1}")
+case "$test_case" in
+    invalid-signature) exit 1 ;;
+    wrong-certificate) SKY_TEST_FINGERPRINT=wrong ;;
+esac
+if [[ "$test_case" == two-signers ]]; then
+    printf 'Number of signers: 2\nSigner #2 certificate SHA-256 digest: other\n'
+else
+    printf 'Number of signers: 1\n'
+fi
+printf 'Signer #1 certificate SHA-256 digest: %s\n' "$SKY_TEST_FINGERPRINT"
+STUB
+
+cat > "$tools/aapt" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+test_case=$(< "$3")
+package=com.mss9ln.sky
+launcher="$package.MainActivity"
+case "$test_case" in
+    wrong-package) package=com.example.sky ;;
+    wrong-launcher) launcher='' ;;
+    debuggable) printf 'application-debuggable\n' ;;
+esac
+printf "package: name='%s' versionCode='1'\n" "$package"
+printf "application-label:'Sky'\nlaunchable-activity: name='%s'\n" "$launcher"
+STUB
+chmod +x -- "$SKY_GRADLE" "$tools/apksigner" "$tools/aapt"
+
+published="$fixture/dist/app-release.apk"
+log="$fixture/build.log"
+printf 'previous APK\n' > "$published"
+for test_case in build-failure invalid-signature wrong-certificate two-signers wrong-package wrong-launcher debuggable; do
+    if SKY_TEST_CASE="$test_case" "$fixture/scripts/build-release" > "$log" 2>&1 ||
+       [[ $(< "$published") != 'previous APK' ]]; then
+        cat -- "$log" >&2
+        printf 'Release regression failed: %s\n' "$test_case" >&2
+        exit 1
+    fi
+done
+
+if ! SKY_TEST_CASE=verified "$fixture/scripts/build-release" > "$log" 2>&1 ||
+   [[ $(< "$published") != verified ]]; then
+    cat -- "$log" >&2
+    printf 'Release regression failed: valid APK publication.\n' >&2
+    exit 1
+fi
+
+shopt -s nullglob
+staged=("$fixture/dist/".build.*)
+if (( ${#staged[@]} )); then
+    printf 'Release regression failed: staging directory left behind.\n' >&2
+    exit 1
+fi
+printf 'Release regression: seven rejected builds and one publication passed.\n'

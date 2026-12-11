@@ -2,6 +2,7 @@
 .kotlin/
 .idea/
 **/build/
+/dist/
 local.properties
 *.jks
 *.p12

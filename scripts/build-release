@@ -11,7 +11,14 @@ if [[ -x ./gradlew ]]; then
 else
     gradle="${SKY_GRADLE:-gradle}"
 fi
-"$gradle" --no-daemon testReleaseUnitTest lintRelease assembleRelease
+release_dir="$PWD/dist"
+mkdir -p -- "$release_dir"
+staging=$(mktemp -d "$release_dir/.build.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
 
-apk=app/build/outputs/apk/release/app-release.apk
+"$gradle" --no-daemon "-PskyBuildDirectory=$staging" testReleaseUnitTest lintRelease assembleRelease
+
+apk="$staging/outputs/apk/release/app-release.apk"
 ./scripts/verify-apk "$apk"
+mv -f -- "$apk" "$release_dir/"
+printf 'Release APK: %s/app-release.apk\n' "$release_dir"
