@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -175,14 +176,19 @@ internal fun PageNavigator(
     )
 }
 
+internal val PageSelectionSaver = Saver<List<String>, ArrayList<String>>(
+    save = { ArrayList(it) },
+    restore = { it.toList() },
+)
+
 @Composable
 internal fun PageSelectionDialog(
     pages: List<Page>,
     current: String,
     onDismiss: () -> Unit,
-    onDone: (ArrayList<String>) -> Unit,
+    onDone: (List<String>) -> Unit,
 ) {
-    var chosen by rememberSaveable { mutableStateOf(arrayListOf(current)) }
+    var chosen by rememberSaveable(stateSaver = PageSelectionSaver) { mutableStateOf(listOf(current)) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Выбрать страницы") },
@@ -192,7 +198,7 @@ internal fun PageSelectionDialog(
                     val checked = page.id in chosen
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) { select ->
-                            chosen = ArrayList(if (select) chosen + page.id else chosen - page.id)
+                            chosen = if (select) chosen + page.id else chosen - page.id
                         },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

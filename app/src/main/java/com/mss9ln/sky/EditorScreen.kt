@@ -388,7 +388,9 @@ private fun EditorTools(
 ) {
     val expanded = model.editingToolsOpen
     var picker by rememberSaveable(model.activeDraft) { mutableStateOf(false) }
-    var chosen by rememberSaveable(model.activeDraft) { mutableStateOf(arrayListOf<String>()) }
+    var chosen by rememberSaveable(model.activeDraft, stateSaver = PageSelectionSaver) {
+        mutableStateOf(emptyList<String>())
+    }
     var confirmRemove by rememberSaveable(model.activeDraft) { mutableStateOf(false) }
     val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
     val editingGroup = group.size > 1
@@ -396,7 +398,7 @@ private fun EditorTools(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FilledTonalButton(
             onClick = {
-                if (expanded) chosen = arrayListOf()
+                if (expanded) chosen = emptyList()
                 model.toggleEditingTools()
             },
             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
@@ -446,7 +448,7 @@ private fun EditorTools(
                     }
                     if (model.pages.size > 1) {
                         if (editingGroup) {
-                            SkyAction(Icons.Filled.Close, "Снять выбор", enabled) { chosen = arrayListOf() }
+                            SkyAction(Icons.Filled.Close, "Снять выбор", enabled) { chosen = emptyList() }
                         } else {
                             SkyAction(painterResource(R.drawable.ic_page_selection), "Выбрать страницы", enabled) { picker = true }
                         }
@@ -504,7 +506,7 @@ private fun EditorTools(
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false
-                    chosen = arrayListOf()
+                    chosen = emptyList()
                     model.removePages(group)
                 }) { Text("Удалить") }
             },
