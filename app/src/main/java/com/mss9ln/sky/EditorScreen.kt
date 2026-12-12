@@ -137,6 +137,7 @@ internal fun EditorScreen(
         val fontScale = LocalDensity.current.fontScale
         val condensed = maxWidth < 320.dp || fontScale > 1.35f
         val compact = maxHeight < 460.dp || (condensed && maxHeight < 600.dp)
+        val actionSpacing = if (maxWidth < 288.dp) 0.dp else 6.dp
         val filterColumns = when {
             maxWidth < 236.dp && fontScale > 1.6f -> 1
             condensed -> 2
@@ -223,7 +224,7 @@ internal fun EditorScreen(
                     }
                     FlowRow(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(if (maxWidth < 288.dp) 0.dp else 6.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(actionSpacing, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, model::rotate)
