@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -143,9 +144,11 @@ internal fun EditorScreen(
         val condensed = maxWidth < 320.dp || fontScale > 1.35f
         val compact = maxHeight < 460.dp || (condensed && maxHeight < 600.dp)
         val actionSpacing = if (maxWidth < 288.dp) 0.dp else 6.dp
+        val multiplePages = model.pages.size > 1
         val filterColumns = when {
             maxWidth < 236.dp && fontScale > 1.6f -> 1
             condensed -> 2
+            multiplePages && maxWidth >= 356.dp && fontScale <= 1.15f -> 5
             else -> 4
         }
         Column(
@@ -244,12 +247,6 @@ internal fun EditorScreen(
                                 DropdownMenuItem(
                                     text = { Text("Яркость и контраст") }, onClick = { action { tonesOpen = true } },
                                 )
-                                if (model.pages.size > 1) {
-                                    DropdownMenuItem(
-                                        text = { Text("Фильтр на все страницы") },
-                                        onClick = { action(model::applyFilterToAll) },
-                                    )
-                                }
                                 DropdownMenuItem(
                                     text = { Text("Очистить пятна") },
                                     onClick = { action { model.show(SkyScreen.CLEANUP) } },
@@ -269,7 +266,14 @@ internal fun EditorScreen(
                         SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, onClick = model::showReplacement)
                         SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, destructive = true, onClick = model::remove)
                     }
-                    Filters(page.filter, enabled, filterColumns, model::filter)
+                    Filters(
+                        current = page.filter,
+                        enabled = enabled,
+                        columns = filterColumns,
+                        canApplyToAll = model.pages.any { it.filter != page.filter || it.tones != page.tones },
+                        onApplyToAll = if (multiplePages) model::applyAppearanceToAll else null,
+                        onFilter = model::filter,
+                    )
                     PageStrip(model, enabled)
                 }
                 Row(
@@ -414,10 +418,17 @@ private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Bool
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Filters(current: PageFilter, enabled: Boolean, columns: Int, onFilter: (PageFilter) -> Unit) {
+private fun Filters(
+    current: PageFilter,
+    enabled: Boolean,
+    columns: Int,
+    canApplyToAll: Boolean,
+    onApplyToAll: (() -> Unit)?,
+    onFilter: (PageFilter) -> Unit,
+) {
     FlowRow(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         maxItemsInEachRow = columns,
     ) {
@@ -429,7 +440,7 @@ private fun Filters(current: PageFilter, enabled: Boolean, columns: Int, onFilte
                 label = "Filter selection",
             )
             Box(
-                Modifier.weight(if (columns == 4 && filter == PageFilter.ORIGINAL) 1.24f else 1f).heightIn(min = 48.dp)
+                Modifier.weight(if (columns >= 4 && filter == PageFilter.ORIGINAL) 1.24f else 1f).heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(background)
                     .clickable(enabled = enabled, role = Role.Button) { onFilter(filter) }
@@ -442,6 +453,17 @@ private fun Filters(current: PageFilter, enabled: Boolean, columns: Int, onFilte
                     fontWeight = if (active) FontWeight.SemiBold else null,
                     maxLines = 1,
                 )
+            }
+        }
+        if (onApplyToAll != null) {
+            val width = if (columns == 5) Modifier.weight(1.35f) else Modifier
+            FilledTonalButton(
+                onClick = onApplyToAll,
+                enabled = enabled && canApplyToAll,
+                modifier = width.heightIn(min = 48.dp).semantics { contentDescription = "Применить ко всем страницам" },
+                contentPadding = PaddingValues(horizontal = 6.dp),
+            ) {
+                Text("На все", maxLines = 1)
             }
         }
     }

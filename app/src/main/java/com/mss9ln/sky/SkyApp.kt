@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -169,6 +171,16 @@ internal fun SkyApp(model: SkyViewModel) {
         val message = model.message ?: return@LaunchedEffect
         snackbar.showSnackbar(message)
         if (model.message == message) model.clearMessage()
+    }
+    val appearanceUndo = model.appearanceUndo.takeIf { model.screen == SkyScreen.EDITOR }
+    LaunchedEffect(appearanceUndo) {
+        val change = appearanceUndo ?: return@LaunchedEffect
+        try {
+            val result = snackbar.showSnackbar("Применено ко всем страницам", "Отменить", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) model.undoAppearance(change)
+        } finally {
+            model.dismissAppearanceUndo(change)
+        }
     }
     LaunchedEffect(model.preparedShare) {
         val uri = model.preparedShare ?: return@LaunchedEffect

@@ -133,6 +133,8 @@ internal class SkyPreferences(application: Application) {
 
 internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
+internal class AppliedAppearance(val before: List<Page>, val after: List<Page>)
+
 internal class SkyViewModel(
     private val application: Application,
     private val savedState: SavedStateHandle,
@@ -160,6 +162,8 @@ internal class SkyViewModel(
         private set
     var message by mutableStateOf<String?>(null)
         private set
+    private var appliedAppearance by mutableStateOf<AppliedAppearance?>(null)
+    val appearanceUndo get() = appliedAppearance?.takeIf { it.after === pages }
     var preparedShare by mutableStateOf<Uri?>(null)
         private set
     var captureReview by mutableStateOf<CaptureReview?>(null)
@@ -350,9 +354,19 @@ internal class SkyViewModel(
     fun clean(spots: List<PageSpot>) = edit { it.copy(spots = spots) }
     fun annotate(marks: List<PageMark>) = edit { it.copy(marks = marks) }
 
-    fun applyFilterToAll() {
+    fun applyAppearanceToAll() {
         val selected = current ?: return
-        update(pages.map { it.copy(filter = selected.filter) }, selected.id)
+        val before = pages
+        val after = before.map { it.copy(filter = selected.filter, tones = selected.tones) }
+        update(after, selected.id) { appliedAppearance = AppliedAppearance(before, after) }
+    }
+
+    fun undoAppearance(change: AppliedAppearance) {
+        if (appearanceUndo === change) update(change.before, selection)
+    }
+
+    fun dismissAppearanceUndo(change: AppliedAppearance) {
+        if (appliedAppearance === change) appliedAppearance = null
     }
 
     fun toggleBookCurve() {
@@ -402,7 +416,7 @@ internal class SkyViewModel(
         update(pages.map { if (it.id == id) transform(it) else it }, id)
     }
 
-    private fun update(result: List<Page>, selected: String?) {
+    private fun update(result: List<Page>, selected: String?, afterSave: () -> Unit = {}) {
         if (!canEdit() || result == pages) return
         val previous = pages
         val previousSelection = selection
@@ -413,6 +427,7 @@ internal class SkyViewModel(
             selection = previousSelection
         }) {
             withContext(Dispatchers.IO) { store.save(result) }
+            afterSave()
         }
     }
 
