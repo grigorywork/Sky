@@ -25,6 +25,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.io.Writer
 import java.nio.file.Files
+import java.util.BitSet
 
 internal enum class ExportFormat(val extension: String, val mime: String, val label: String) {
     PDF("pdf", "application/pdf", "PDF"),
@@ -159,7 +160,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         private var source: File? = null
         private var cloner: PDFCloneUtility? = null
         private var layersCopied = false
-        private val searchablePages = mutableMapOf<File, Set<Int>>()
+        private val searchablePages = mutableMapOf<File, BitSet>()
         private val bakedPages = mutableSetOf<Int>()
 
         private fun readPage(file: File, edit: Page): PDPage {
@@ -184,25 +185,28 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         fun hasText(file: File, edit: Page, checkpoint: () -> Unit): Boolean {
             val indexes = searchablePages.getOrPut(file) {
                 readPage(file, edit)
-                val found = mutableSetOf<Int>()
+                val input = requireNotNull(document)
+                val found = BitSet(input.numberOfPages)
                 val stripper = object : PDFTextStripper() {
                     override fun startPage(page: PDPage) {
                         checkpoint()
                     }
 
-                    override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
-                        if (text.isNotBlank()) found.add(currentPageNo - 1)
+                    override fun processTextPosition(text: TextPosition) {
+                        val index = currentPageNo - 1
+                        if (!found[index] && text.unicode?.isNotBlank() == true) found.set(index)
                     }
                 }
+                stripper.setShouldSeparateByBeads(false)
                 val discard = object : Writer() {
                     override fun write(buffer: CharArray, offset: Int, length: Int) = Unit
                     override fun flush() = Unit
                     override fun close() = Unit
                 }
-                stripper.writeText(requireNotNull(document), discard)
+                stripper.writeText(input, discard)
                 found
             }
-            return edit.pdfIndex in indexes
+            return indexes[requireNotNull(edit.pdfIndex)]
         }
 
         fun copyPage(file: File, edit: Page, edge: Int, text: TextLayer?, checkpoint: () -> Unit) {
