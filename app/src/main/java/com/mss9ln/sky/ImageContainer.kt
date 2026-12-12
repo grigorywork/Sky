@@ -3,13 +3,16 @@ package com.mss9ln.sky
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
+import java.io.PushbackInputStream
 import java.util.zip.CRC32
 
 /** Rejects incomplete raster containers without decoding full-resolution pixels. */
 internal object ImageContainer {
     fun complete(file: File, mime: String?): Boolean = try {
         when (mime) {
-            "image/jpeg" -> input(file).use(::jpeg)
+            "image/jpeg" -> PushbackInputStream(file.inputStream().buffered(), BUFFER_SIZE).use { bytes ->
+                jpeg(DataInputStream(bytes), bytes)
+            }
             "image/png" -> input(file).use(::png)
             "image/webp" -> input(file).use { webp(it, file.length()) }
             else -> true
@@ -20,9 +23,10 @@ internal object ImageContainer {
 
     private fun input(file: File) = DataInputStream(file.inputStream().buffered(BUFFER_SIZE))
 
-    private fun jpeg(input: DataInputStream): Boolean {
+    private fun jpeg(input: DataInputStream, stream: PushbackInputStream): Boolean {
         if (input.readUnsignedShort() != 0xffd8) return false
         val frame = BaselineFrame()
+        val buffer = ByteArray(BUFFER_SIZE)
         var scanned = false
         var marker = input.jpegMarker()
         while (marker != 0xd9) {
@@ -37,7 +41,7 @@ internal object ImageContainer {
                 0xc0 -> frame.read(input, length)
                 0xda -> {
                     val expected = maxOf(1L, frame.minimumScanBytes(input, length))
-                    val entropy = input.readEntropy()
+                    val entropy = stream.readEntropy(buffer)
                     if (entropy.bytes < expected) return false
                     scanned = true
                     marker = entropy.marker
@@ -61,17 +65,28 @@ internal object ImageContainer {
         return marker
     }
 
-    private fun DataInputStream.readEntropy(): JpegEntropy {
+    private fun PushbackInputStream.readEntropy(buffer: ByteArray): JpegEntropy {
         var bytes = 0L
+        var prefix = false
         while (true) {
-            if (readUnsignedByte() != 0xff) {
-                bytes++
-                continue
-            }
-            when (val marker = afterJpegPrefix()) {
-                0 -> bytes++
-                1, in 0xd0..0xd7 -> Unit
-                else -> return JpegEntropy(marker, bytes)
+            val count = read(buffer)
+            if (count < 0) throw EOFException()
+            for (i in 0 until count) {
+                val value = buffer[i].toInt() and 255
+                if (!prefix) {
+                    if (value == 0xff) prefix = true else bytes++
+                    continue
+                }
+                when (value) {
+                    0xff -> continue
+                    0 -> bytes++
+                    1, in 0xd0..0xd7 -> Unit
+                    else -> {
+                        unread(buffer, i + 1, count - i - 1)
+                        return JpegEntropy(value, bytes)
+                    }
+                }
+                prefix = false
             }
         }
     }
