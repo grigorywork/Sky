@@ -1,5 +1,6 @@
 package com.mss9ln.sky
 
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -125,7 +126,7 @@ private fun LauncherIconSetting(onMessage: (String) -> Unit) {
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             LauncherIcon.entries.forEach { icon ->
                 val preview = remember(icon, context) {
-                    context.getDrawable(icon.preview)?.toBitmap(96, 96)?.asImageBitmap()
+                    AppCompatResources.getDrawable(context, icon.preview)?.toBitmap(96, 96)?.asImageBitmap()
                 }
                 DropdownMenuItem(
                     text = { Text(icon.title) },
