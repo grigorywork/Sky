@@ -21,8 +21,8 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
     fun refine(shape: PageQuad): PageQuad? {
         val corners = pixels(shape)
         val edges = sides(corners)
-        if (!edges.all(::hasPaperEdge)) return null
-        val fitted = edges.map(::fitSide)
+        val directions = edges.map { edgeDirection(it) ?: return null }
+        val fitted = edges.mapIndexed { index, side -> fitSide(side, directions[index]) }
         val corrected = fitted.indices.map { index ->
             val point = intersection(fitted[(index + 3) % 4], fitted[index])
             val prior = corners[index]
@@ -36,7 +36,7 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
         } catch (_: IllegalArgumentException) {
             return shape
         }
-        return if (sides(pixels(improved)).all(::hasPaperEdge)) improved else shape
+        return if (sides(pixels(improved)).all { edgeDirection(it) != null }) improved else shape
     }
 
     private fun pixels(shape: PageQuad) = shape.corners.map {
@@ -45,7 +45,7 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
 
     private fun sides(corners: List<Point>) = corners.indices.map { Side(corners[it], corners[(it + 1) % corners.size]) }
 
-    private fun hasPaperEdge(side: Side): Boolean {
+    private fun edgeDirection(side: Side): Int? {
         val length = side.length
         val nx = -side.dy / length
         val ny = side.dx / length
@@ -61,10 +61,11 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
         val closeContrast = abs(near[near.size / 2])
         val overallContrast = abs(far[far.size / 2])
         // Long gradients can be shadows. A sheet needs a local transition along every side.
-        return closeContrast >= 10 && closeContrast >= .55f * overallContrast
+        if (closeContrast < 10 || closeContrast < .55f * overallContrast) return null
+        return if (near[near.size / 2] > 0) 1 else -1
     }
 
-    private fun fitSide(side: Side): Side {
+    private fun fitSide(side: Side, direction: Int): Side {
         val length = side.length
         val dx = side.dx / length
         val dy = side.dy / length
@@ -82,7 +83,8 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
                     val sample = point.offset(along * dx, along * dy)
                     gradient += intensity(sample, nx, ny, normal + 1.0) - intensity(sample, nx, ny, normal - 1.0)
                 }
-                val strength = abs(gradient) / 3.0 - abs(normal) * .6
+                // Follow the paper edge and ignore the opposite transition at ink strokes.
+                val strength = gradient * direction / 3.0 - abs(normal) * .6
                 if (strength > best) {
                     best = strength
                     offset = normal
