@@ -1,9 +1,14 @@
 package com.mss9ln.sky
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,6 +41,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -44,6 +50,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -82,6 +89,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CancellationException
@@ -133,7 +141,6 @@ internal fun EditorScreen(
     var imagesOpen by rememberSaveable { mutableStateOf(false) }
     var paperMenu by rememberSaveable { mutableStateOf(false) }
     var shareName by rememberSaveable { mutableStateOf<String?>(null) }
-    var adjustMenu by remember { mutableStateOf(false) }
     var tonesOpen by remember { mutableStateOf(false) }
     var navigatorOpen by remember { mutableStateOf(false) }
     val page = model.current
@@ -142,13 +149,14 @@ internal fun EditorScreen(
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val fontScale = LocalDensity.current.fontScale
         val condensed = maxWidth < 320.dp || fontScale > 1.35f
-        val compact = maxHeight < 460.dp || (condensed && maxHeight < 600.dp)
+        val compact = maxHeight < 460.dp || (condensed && maxHeight < 600.dp) ||
+            (model.editingToolsOpen && maxHeight < 560.dp)
         val actionSpacing = if (maxWidth < 288.dp) 0.dp else 6.dp
         val multiplePages = model.pages.size > 1
         val filterColumns = when {
             maxWidth < 236.dp && fontScale > 1.6f -> 1
             condensed -> 2
-            multiplePages && maxWidth >= 356.dp && fontScale <= 1.15f -> 5
+            multiplePages && maxWidth >= 356.dp * fontScale.coerceAtLeast(1f) -> 5
             else -> 4
         }
         Column(
@@ -230,50 +238,7 @@ internal fun EditorScreen(
                             )
                         }
                     }
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(actionSpacing, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, onClick = model::rotate)
-                        SkyAction(Icons.Filled.Edit, "Обрезать", enabled) { model.show(SkyScreen.CROP) }
-                        Box {
-                            SkyAction(painterResource(R.drawable.ic_page_adjust), "Обработка", enabled) { adjustMenu = true }
-                            DropdownMenu(expanded = adjustMenu, onDismissRequest = { adjustMenu = false }) {
-                                fun action(run: () -> Unit) {
-                                    adjustMenu = false
-                                    run()
-                                }
-                                DropdownMenuItem(
-                                    text = { Text("Яркость и контраст") }, onClick = { action { tonesOpen = true } },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Очистить пятна") },
-                                    onClick = { action { model.show(SkyScreen.CLEANUP) } },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Пометки") },
-                                    onClick = { action { model.show(SkyScreen.MARKUP) } },
-                                )
-                                if (page.region != Crop.Full) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление") },
-                                        onClick = { action(model::toggleBookCurve) },
-                                    )
-                                }
-                            }
-                        }
-                        SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, onClick = model::showReplacement)
-                        SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, destructive = true, onClick = model::remove)
-                    }
-                    Filters(
-                        current = page.filter,
-                        enabled = enabled,
-                        columns = filterColumns,
-                        canApplyToAll = model.pages.any { it.filter != page.filter || it.tones != page.tones },
-                        onApplyToAll = if (multiplePages) model::applyAppearanceToAll else null,
-                        onFilter = model::filter,
-                    )
+                    EditorTools(model, page, enabled, filterColumns, actionSpacing) { tonesOpen = true }
                     PageStrip(model, enabled)
                 }
                 Row(
@@ -285,7 +250,10 @@ internal fun EditorScreen(
                     Button(
                         onClick = onPdf, enabled = enabled,
                         modifier = Modifier.heightIn(min = 48.dp).then(pdfLabel),
+                        contentPadding = PaddingValues(horizontal = if (condensed) 10.dp else 22.dp, vertical = 8.dp),
                     ) {
+                        Icon(painterResource(R.drawable.ic_save_pdf), null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
                         Text(if (condensed) "PDF" else "Сохранить PDF", maxLines = 1)
                     }
                     SkyAction(painterResource(R.drawable.ic_export_images), "Экспорт изображений", enabled) {
@@ -382,6 +350,85 @@ internal fun EditorScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorTools(
+    model: SkyViewModel,
+    page: Page,
+    enabled: Boolean,
+    filterColumns: Int,
+    actionSpacing: Dp,
+    onTones: () -> Unit,
+) {
+    val expanded = model.editingToolsOpen
+    val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Editing tools arrow")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FilledTonalButton(
+            onClick = model::toggleEditingTools,
+            modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_page_adjust), null, Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text("Редактирование", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = arrow })
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(160)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Filters(
+                    current = page.filter,
+                    enabled = enabled,
+                    columns = filterColumns,
+                    canApplyToAll = model.pages.any { it.filter != page.filter || it.tones != page.tones },
+                    onApplyToAll = if (model.pages.size > 1) model::applyAppearanceToAll else null,
+                    onFilter = model::filter,
+                )
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(actionSpacing, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, onClick = model::rotate)
+                    SkyAction(painterResource(R.drawable.ic_crop), "Обрезать", enabled) { model.show(SkyScreen.CROP) }
+                    SkyAction(painterResource(R.drawable.ic_page_adjust), "Яркость и контраст", enabled, onClick = onTones)
+                    SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, onClick = model::showReplacement)
+                    SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, destructive = true, onClick = model::remove)
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    TextButton(
+                        onClick = { model.show(SkyScreen.CLEANUP) }, enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Очистить пятна" },
+                    ) {
+                        Icon(painterResource(R.drawable.ic_spot_cleanup), null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Пятна")
+                    }
+                    TextButton(
+                        onClick = { model.show(SkyScreen.MARKUP) }, enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Edit, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Пометки")
+                    }
+                    if (page.region != Crop.Full) {
+                        TextButton(onClick = model::toggleBookCurve, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Boolean) -> Unit) {
     var format by rememberSaveable { mutableStateOf(ExportFormat.PNG) }
@@ -456,13 +503,15 @@ private fun Filters(
             }
         }
         if (onApplyToAll != null) {
-            val width = if (columns == 5) Modifier.weight(1.35f) else Modifier
+            val width = if (columns == 5) Modifier.weight(1.48f) else Modifier
             FilledTonalButton(
                 onClick = onApplyToAll,
                 enabled = enabled && canApplyToAll,
                 modifier = width.heightIn(min = 48.dp).semantics { contentDescription = "Применить ко всем страницам" },
                 contentPadding = PaddingValues(horizontal = 6.dp),
             ) {
+                Icon(painterResource(R.drawable.ic_apply_all), null, Modifier.size(16.dp))
+                Spacer(Modifier.size(4.dp))
                 Text("На все", maxLines = 1)
             }
         }

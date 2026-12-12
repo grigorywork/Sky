@@ -154,6 +154,8 @@ internal class SkyViewModel(
         if (pendingImport != null || pendingExport != null) SkyScreen.EDITOR else SkyScreen.CAMERA,
     )
         private set
+    var editingToolsOpen by mutableStateOf(false)
+        private set
     var pages by mutableStateOf<List<Page>>(emptyList())
         private set
     var selection by mutableStateOf<String?>(null)
@@ -239,6 +241,10 @@ internal class SkyViewModel(
 
     fun select(id: String) {
         if (pages.any { it.id == id }) selection = id
+    }
+
+    fun toggleEditingTools() {
+        editingToolsOpen = !editingToolsOpen
     }
 
     fun incoming(intent: Intent) {

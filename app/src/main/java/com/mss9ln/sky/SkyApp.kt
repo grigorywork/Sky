@@ -176,7 +176,7 @@ internal fun SkyApp(model: SkyViewModel) {
     LaunchedEffect(appearanceUndo) {
         val change = appearanceUndo ?: return@LaunchedEffect
         try {
-            val result = snackbar.showSnackbar("Применено ко всем страницам", "Отменить", duration = SnackbarDuration.Long)
+            val result = snackbar.showSnackbar("Применено ко всем", "Отменить", duration = SnackbarDuration.Long)
             if (result == SnackbarResult.ActionPerformed) model.undoAppearance(change)
         } finally {
             model.dismissAppearanceUndo(change)
