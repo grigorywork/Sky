@@ -50,6 +50,9 @@ internal class DraftIndex(private val directory: File, private val sources: File
 
     fun syncSources() = syncDirectory(sources)
 
+    fun canDiscardUnusedSources(retained: Set<String>): Boolean =
+        Files.notExists(legacy) && retained.all(::available) && syncIndexDirectory()
+
     private fun replace(bytes: ByteArray): Boolean {
         val pending = Files.createTempFile(directory.toPath(), "pages-", ".tmp").toFile()
         try {
@@ -61,14 +64,16 @@ internal class DraftIndex(private val directory: File, private val sources: File
         } finally {
             pending.delete()
         }
-        return try {
-            syncDirectory(directory)
-            true
-        } catch (error: IOException) {
-            // Rename already committed the draft in this process. Keep old originals until a durable write.
-            Log.w("Sky", "Не удалось синхронизировать каталог черновика", error)
-            false
-        }
+        return syncIndexDirectory()
+    }
+
+    private fun syncIndexDirectory(): Boolean = try {
+        syncDirectory(directory)
+        true
+    } catch (error: IOException) {
+        // Keep old originals until the draft index is durable.
+        Log.w("Sky", "Не удалось синхронизировать каталог черновика", error)
+        false
     }
 
     private fun available(name: String): Boolean {

@@ -18,7 +18,15 @@ internal class DocumentStore(directory: File) {
 
     fun source(page: Page): File = File(sources, page.source)
 
-    fun load(): List<Page> = index.load(::decode)
+    fun load(): List<Page> {
+        val pages = index.load(::decode)
+        val retained = pages.mapTo(mutableSetOf(), Page::source)
+        val unused = unusedSources(retained)
+        if (unused.isNotEmpty() && index.canDiscardUnusedSources(retained)) {
+            unused.forEach(File::delete)
+        }
+        return pages
+    }
 
     private fun decode(bytes: ByteArray): List<Page> {
         val entries = JSONArray(bytes.toString(Charsets.UTF_8))
@@ -76,8 +84,7 @@ internal class DocumentStore(directory: File) {
         }
         if (durable) {
             val retain = pages.mapTo(keepSources.toMutableSet(), Page::source)
-            sources.listFiles()?.filter { it.isFile && isOriginalName(it.name) && it.name !in retain }
-                ?.forEach(File::delete)
+            unusedSources(retain).forEach(File::delete)
         }
         return durable
     }
@@ -85,6 +92,9 @@ internal class DocumentStore(directory: File) {
     fun discardRetained(names: Set<String>) {
         names.filter(::isOriginalName).forEach { File(sources, it).delete() }
     }
+
+    private fun unusedSources(retained: Set<String>): List<File> = sources.listFiles().orEmpty()
+        .filter { it.isFile && isOriginalName(it.name) && it.name !in retained }
 
     private fun encode(pages: List<Page>): ByteArray {
         val entries = JSONArray()
