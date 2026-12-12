@@ -23,7 +23,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import java.io.File
@@ -237,6 +236,7 @@ private class CameraSession(
     private val onStopped: (shouldReconnect: Boolean) -> Unit,
 ) {
     private val thread = HandlerThread("SkyCamera")
+    private val stillOutputs = lens.stillOutputs.iterator()
     private lateinit var handler: Handler
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean(false)
@@ -248,6 +248,7 @@ private class CameraSession(
     private var reconnect = false
     private var capturing = false
     private var captureGeneration = 0
+    private var captureOrientation = 0
     private var captureTimestamp: Long? = null
     private var physicalTimestamp: Long? = null
     private var awaitingPhysicalTimestamp = false
@@ -268,7 +269,7 @@ private class CameraSession(
             try {
                 texture.setDefaultBufferSize(lens.preview.width, lens.preview.height)
                 previewSurface = Surface(texture)
-                imageReader = jpegReader(lens.jpeg)
+                imageReader = imageReader(stillOutputs.next())
                 opening = true
                 application.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
             } catch (error: Exception) {
@@ -278,8 +279,8 @@ private class CameraSession(
         }
     }
 
-    private fun jpegReader(size: Size): ImageReader =
-        ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2).apply {
+    private fun imageReader(output: StillOutput): ImageReader =
+        ImageReader.newInstance(output.size.width, output.size.height, output.format, 2).apply {
             setOnImageAvailableListener(::takeImage, handler)
         }
 
@@ -312,7 +313,7 @@ private class CameraSession(
     }
 
     @Suppress("DEPRECATION")
-    private fun configure(camera: CameraDevice, canRetry: Boolean = true) {
+    private fun configure(camera: CameraDevice) {
         val reader = requireNotNull(imageReader)
         val outputs = listOf(requireNotNull(previewSurface), reader.surface)
         val callback = object : CameraCaptureSession.StateCallback() {
@@ -332,7 +333,7 @@ private class CameraSession(
 
             override fun onConfigureFailed(configured: CameraCaptureSession) {
                 configured.close()
-                if (imageReader === reader) retryConfiguration(camera, canRetry)
+                if (imageReader === reader) retryConfiguration(camera)
             }
         }
         try {
@@ -348,28 +349,22 @@ private class CameraSession(
                 camera.createCaptureSession(outputs, callback, handler)
             }
         } catch (_: IllegalArgumentException) {
-            retryConfiguration(camera, canRetry)
+            retryConfiguration(camera)
         } catch (error: Exception) {
             fail("Объектив недоступен", error is CameraAccessException && error.canReconnect())
         }
     }
 
-    private fun retryConfiguration(camera: CameraDevice, canRetry: Boolean) {
+    private fun retryConfiguration(camera: CameraDevice) {
         if (closed.get()) return
-        val smaller = lens.smallerJpeg
-        if (!canRetry || smaller == null) {
-            fail("Объектив недоступен")
+        while (stillOutputs.hasNext()) {
+            val replacement = runCatching { imageReader(stillOutputs.next()) }.getOrNull() ?: continue
+            imageReader?.close()
+            imageReader = replacement
+            configure(camera)
             return
         }
-        val replacement = try {
-            jpegReader(smaller)
-        } catch (_: Exception) {
-            fail("Объектив недоступен")
-            return
-        }
-        imageReader?.close()
-        imageReader = replacement
-        configure(camera, canRetry = false)
+        fail("Объектив недоступен")
     }
 
     private fun repeatPreview(camera: CameraDevice, active: CameraCaptureSession) {
@@ -414,12 +409,14 @@ private class CameraSession(
             val generation = ++captureGeneration
             ready(false)
             try {
-                val orientation = (lens.orientation - deviceRotation + 360) % 360
+                captureOrientation = (lens.orientation - deviceRotation + 360) % 360
                 val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(reader.surface)
                     configureFocusAndLight()
-                    set(CaptureRequest.JPEG_ORIENTATION, orientation)
-                    set(CaptureRequest.JPEG_QUALITY, 92.toByte())
+                    if (reader.imageFormat == ImageFormat.JPEG) {
+                        set(CaptureRequest.JPEG_ORIENTATION, captureOrientation)
+                        set(CaptureRequest.JPEG_QUALITY, CAMERA_JPEG_QUALITY.toByte())
+                    }
                 }
                 active.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureStarted(
@@ -511,10 +508,7 @@ private class CameraSession(
                 if (closed.get()) return
                 val photo = File.createTempFile("sky-capture-", ".jpg", application.cacheDir)
                 try {
-                    val bytes = image.planes[0].buffer
-                    photo.outputStream().channel.use { channel ->
-                        while (bytes.hasRemaining()) channel.write(bytes)
-                    }
+                    image.writeCameraJpeg(photo, captureOrientation)
                     clearCapture()
                     main.post {
                         if (closed.get()) photo.delete()

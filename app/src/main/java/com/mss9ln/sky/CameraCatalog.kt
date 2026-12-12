@@ -38,6 +38,8 @@ internal fun looksLikeMacro(ratio: Float?, focusDiopters: Float?, primaryDiopter
     return (focusDiopters ?: 0f) >= maxOf(10f, (primaryDiopters ?: 0f) * 1.4f)
 }
 
+internal data class StillOutput(val format: Int, val size: Size)
+
 internal data class Lens(
     val cameraId: String,
     val physicalId: String?,
@@ -45,8 +47,7 @@ internal data class Lens(
     val sensorFocal: Float?,
     val focusDiopters: Float?,
     val preview: Size,
-    val jpeg: Size,
-    val smallerJpeg: Size?,
+    val stillOutputs: List<StillOutput>,
     val autofocus: Boolean,
     val flash: Boolean,
     val primary: Boolean = false,
@@ -161,12 +162,24 @@ internal object CameraCatalog {
         val formats = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
         val photos = formats.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
         val jpeg = photos.filter { it.pixels <= 12_500_000 }.maxByOrNull { it.pixels }
-            ?: photos.minByOrNull { it.pixels } ?: return null
-        val smallerJpeg = photos.filter { it.pixels < jpeg.pixels && it.pixels <= 4_500_000 }
-            .minWithOrNull(compareBy<Size> { abs(it.aspect - jpeg.aspect) > .03f }.thenByDescending { it.pixels })
+            ?: photos.minByOrNull { it.pixels }
+        val fallbackOrder = compareBy<Size> { jpeg != null && abs(it.aspect - jpeg.aspect) > .03f }
+            .thenByDescending { it.pixels }
+        val smallerJpeg = jpeg?.let { primary ->
+            photos.filter { it.pixels < primary.pixels && it.pixels <= 4_500_000 }.minWithOrNull(fallbackOrder)
+        }
+        val yuv = if (physical != null) formats.getOutputSizes(ImageFormat.YUV_420_888).orEmpty()
+            .filter { it.width % 2 == 0 && it.height % 2 == 0 && it.pixels <= 4_500_000 }
+            .minWithOrNull(fallbackOrder) else null
+        val stillOutputs = buildList {
+            jpeg?.let { add(StillOutput(ImageFormat.JPEG, it)) }
+            smallerJpeg?.let { add(StillOutput(ImageFormat.JPEG, it)) }
+            yuv?.let { add(StillOutput(ImageFormat.YUV_420_888, it)) }
+        }
+        val photo = stillOutputs.firstOrNull()?.size ?: return null
         val previews = formats.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
         val preview = previews.filter { it.pixels <= 1920 * 1080 }
-            .minWithOrNull(compareBy<Size> { abs(it.aspect - jpeg.aspect) }.thenByDescending { it.pixels })
+            .minWithOrNull(compareBy<Size> { abs(it.aspect - photo.aspect) }.thenByDescending { it.pixels })
             ?: previews.minByOrNull { it.pixels } ?: return null
         val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
         val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
@@ -176,7 +189,7 @@ internal object CameraCatalog {
             characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
             if (sensor != null && sensor.isFinite() && sensor > 0f && focal != null) focal * 36f / sensor else null,
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
-            preview, jpeg, smallerJpeg,
+            preview, stillOutputs,
             characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,
             characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
