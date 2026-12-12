@@ -5,10 +5,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
@@ -259,6 +262,11 @@ internal object PageImages {
         options.inSampleSize = 1
         val longest = max(options.outWidth, options.outHeight)
         val pixels = options.outWidth.toLong() * options.outHeight
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && edge >= HIGH_EXPORT_EDGE &&
+            longest > edge && pixels > MAX_DECODE_PIXELS && options.outMimeType == "image/jpeg"
+        ) {
+            decodeLargeJpeg(file, turns)?.let { return it }
+        }
         while (longest / options.inSampleSize >= 2L * edge ||
             pixels / options.inSampleSize / options.inSampleSize > MAX_DECODE_PIXELS
         ) {
@@ -306,6 +314,27 @@ internal object PageImages {
             bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true))
         }
         return bitmap
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun decodeLargeJpeg(file: File, turns: Int): Bitmap? {
+        val bitmap = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                val (width, height) = info.size.let { it.width to it.height }
+                val scale = HIGH_EXPORT_EDGE.toFloat() / max(width, height)
+                // JPEGs can decode directly to the export dimensions without a full-resolution bitmap.
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
+            }
+        } catch (_: IOException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        bitmap.density = Bitmap.DENSITY_NONE
+        if (turns == 0) return bitmap
+        val rotation = Matrix().apply { setRotate(turns * 90f) }
+        return bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
     }
 
     private fun renderPdf(descriptor: ParcelFileDescriptor, index: Int, edge: Int): Bitmap {

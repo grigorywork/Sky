@@ -69,7 +69,7 @@ internal class SkyPreferences(application: Application) {
     var pageNumbers by mutableStateOf(saved.getBoolean("pageNumbers", false))
         private set
 
-    val edge get() = if (quality) 2200 else 1500
+    val edge get() = if (quality) HIGH_EXPORT_EDGE else NORMAL_EXPORT_EDGE
     val exportOptions get() = ExportOptions(edge, paperSize, searchablePdf, pageNumbers)
 
     fun toggleGuides() {

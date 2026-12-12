@@ -39,6 +39,9 @@ internal enum class ExportFormat(val extension: String, val mime: String, val la
     JPEG("jpg", "image/jpeg", "JPEG"),
 }
 
+internal const val HIGH_EXPORT_EDGE = 2_600
+internal const val NORMAL_EXPORT_EDGE = 1_500
+
 internal data class ExportOptions(
     val edge: Int,
     val paperSize: PaperSize,
@@ -425,7 +428,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             val fit = bounds.fit(image.width.toFloat(), image.height.toFloat())
             val page = PDPage(PDRectangle(bounds.width, bounds.height))
             output.addPage(page)
-            val jpeg = JPEGFactory.createFromImage(output, image, 0.9f)
+            val quality = if (options.edge >= HIGH_EXPORT_EDGE) 0.95f else 0.9f
+            val jpeg = JPEGFactory.createFromImage(output, image, quality)
             PDPageContentStream(output, page).use { stream ->
                 stream.drawImage(jpeg, fit.x, fit.y, image.width * fit.scale, image.height * fit.scale)
                 textLayer?.write(stream, image, fit)
@@ -444,7 +448,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         )
         try {
             val encoding = if (format == ExportFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-            if (!bitmap.compress(encoding, 94, to)) throw IOException("Изображение не сохранено")
+            val quality = if (edge >= HIGH_EXPORT_EDGE) 96 else 94
+            if (!bitmap.compress(encoding, quality, to)) throw IOException("Изображение не сохранено")
         } finally {
             bitmap.recycle()
         }
