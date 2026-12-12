@@ -21,11 +21,15 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.Closeable
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.io.Writer
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.BitSet
 import java.util.IdentityHashMap
 
@@ -37,18 +41,65 @@ internal enum class ExportFormat(val extension: String, val mime: String, val la
 
 internal data class ExportOptions(val edge: Int, val paperSize: PaperSize, val searchable: Boolean)
 
+internal class ExportConflict : IOException("Файл изменён")
+
 internal class DocumentExporter(private val store: DocumentStore, private val cacheDir: File, private val ocr: OfflineOcr) {
-    fun save(resolver: ContentResolver, uri: Uri, pages: List<Page>, format: ExportFormat, options: ExportOptions) {
+    fun save(
+        resolver: ContentResolver,
+        uri: Uri,
+        pages: List<Page>,
+        request: ExportRequest,
+        payload: File? = null,
+        resume: Boolean = false,
+    ) {
         try {
-            withTemporaryFile { file ->
-                if (format == ExportFormat.PDF) writePdf(pages, options, file)
-                else file.outputStream().use { writeImage(pages.single(), format, options.edge, it) }
-                val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
-                output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+            if (payload == null) {
+                withTemporaryFile { file ->
+                    prepareFile(file, pages, request)
+                    copyToDestination(resolver, uri, file)
+                }
+            } else {
+                if (!payload.isFile) withTemporaryFile(requireNotNull(payload.parentFile)) { temporary ->
+                    prepareFile(temporary, pages, request)
+                    RandomAccessFile(temporary, "rw").use { it.fd.sync() }
+                    Files.move(temporary.toPath(), payload.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
+                if (!resume || destinationNeedsCopy(resolver, uri, payload)) copyToDestination(resolver, uri, payload)
             }
         } catch (error: Exception) {
-            removeNewDocument(resolver, uri)
+            if (!resume) removeNewDocument(resolver, uri)
             throw error
+        }
+    }
+
+    private fun prepareFile(file: File, pages: List<Page>, request: ExportRequest) {
+        val (format, _, options) = request
+        if (format == ExportFormat.PDF) writePdf(pages, options, file)
+        else file.outputStream().use { writeImage(pages.single(), format, options.edge, it) }
+    }
+
+    private fun copyToDestination(resolver: ContentResolver, uri: Uri, file: File) {
+        val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
+        output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+    }
+
+    private fun destinationNeedsCopy(resolver: ContentResolver, uri: Uri, file: File): Boolean {
+        val target = resolver.openInputStream(uri) ?: throw IOException("Файл недоступен")
+        target.use { destination ->
+            DataInputStream(file.inputStream().buffered()).use { prepared ->
+                val existing = ByteArray(DEFAULT_BUFFER_SIZE)
+                val expected = ByteArray(existing.size)
+                while (true) {
+                    val count = destination.read(existing)
+                    if (count < 0) return prepared.read() >= 0
+                    try {
+                        prepared.readFully(expected, 0, count)
+                    } catch (_: EOFException) {
+                        throw ExportConflict()
+                    }
+                    for (index in 0 until count) if (existing[index] != expected[index]) throw ExportConflict()
+                }
+            }
         }
     }
 
@@ -374,8 +425,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    private inline fun withTemporaryFile(block: (File) -> Unit) {
-        val file = File.createTempFile(EXPORT_TEMP, ".tmp", cacheDir)
+    private inline fun withTemporaryFile(directory: File = cacheDir, block: (File) -> Unit) {
+        val file = File.createTempFile(EXPORT_TEMP, ".tmp", directory)
         try {
             block(file)
         } finally {

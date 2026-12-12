@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -139,6 +140,7 @@ internal class SkyViewModel(
     private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
     private val ocr = OfflineOcr(application)
     private val exporter = DocumentExporter(store, application.cacheDir, ocr)
+    private val exportRecovery = ExportRecovery(application)
     val preferences = SkyPreferences(application)
     val cloud = CloudUpload(viewModelScope)
 
@@ -176,12 +178,23 @@ internal class SkyViewModel(
 
     init {
         PDFBoxResourceLoader.init(application)
+        var interrupted: PendingFileExport? = null
         task("Черновик не открылся", onError = { failedLoad = true }, onSettled = {
             loading = false
-            savedState.get<Uri>(EXPORT_RESULT)?.let(::writeExport)
+            val recovering = interrupted
+            if (recovering != null) {
+                show(SkyScreen.EDITOR)
+                writeExport(recovering.uri, recovering)
+            } else {
+                savedState.get<Uri>(EXPORT_RESULT)?.let { writeExport(it) }
+            }
         }) {
-            pages = withContext(Dispatchers.IO) { store.load() }
-            selection = pendingExport?.pageId?.takeIf { id -> pages.any { it.id == id } } ?: pages.firstOrNull()?.id
+            pages = withContext(Dispatchers.IO) {
+                interrupted = exportRecovery.pending()
+                store.load()
+            }
+            selection = (interrupted?.request ?: pendingExport)?.pageId?.takeIf { id -> pages.any { it.id == id } }
+                ?: pages.firstOrNull()?.id
         }
     }
 
@@ -421,26 +434,39 @@ internal class SkyViewModel(
     fun finishExport(uri: Uri?, format: ExportFormat? = null) {
         val request = pendingExport ?: return
         if (format != (if (request.intoFolder) null else request.format)) return
-        if (uri == null) cancelExport()
-        else if (loading) savedState[EXPORT_RESULT] = uri
-        else writeExport(uri)
+        when {
+            uri == null -> cancelExport()
+            uri.scheme != ContentResolver.SCHEME_CONTENT -> {
+                cancelExport()
+                message = "Файл недоступен"
+            }
+            loading -> savedState[EXPORT_RESULT] = uri
+            else -> writeExport(uri)
+        }
     }
 
-    private fun writeExport(uri: Uri) {
-        val request = pendingExport ?: return
+    private fun writeExport(uri: Uri, interrupted: PendingFileExport? = null) {
+        val request = interrupted?.request ?: pendingExport ?: return
         cancelExport()
         val target = request.pageId?.let { id -> pages.filter { it.id == id } } ?: pages
         task("Экспорт не завершён") {
             withContext(Dispatchers.IO) {
                 val resolver = application.contentResolver
-                if (target.isEmpty()) {
-                    if (!request.intoFolder) exporter.removeNewDocument(resolver, uri)
-                    throw IOException("Черновик недоступен")
-                }
                 if (request.intoFolder) {
+                    if (target.isEmpty()) throw IOException("Черновик недоступен")
                     exporter.saveImages(resolver, uri, target, request.format, request.options.edge)
                 } else {
-                    exporter.save(resolver, uri, target, request.format, request.options)
+                    val entry = interrupted ?: if (target.isNotEmpty()) exportRecovery.begin(uri, request) else null
+                    val payload = entry?.let { exportRecovery.payload }
+                    try {
+                        if (target.isEmpty() && payload?.isFile != true) {
+                            if (interrupted == null) exporter.removeNewDocument(resolver, uri)
+                            throw IOException("Черновик недоступен")
+                        }
+                        exporter.save(resolver, uri, target, request, payload, resume = interrupted != null)
+                    } finally {
+                        if (entry != null) exportRecovery.finish(entry)
+                    }
                 }
             }
             message = if (request.intoFolder) "Страницы сохранены" else "Файл сохранён"
@@ -528,7 +554,7 @@ internal class SkyViewModel(
             } catch (error: Exception) {
                 onError()
                 message = when (error) {
-                    is ImportError, is OcrError -> error.message
+                    is ImportError, is OcrError, is ExportConflict -> error.message
                     else -> errorText
                 }
                 android.util.Log.w("Sky", errorText, error)
