@@ -227,7 +227,7 @@ internal fun SkyApp(model: SkyViewModel) {
             }
         }
 
-        model.cloud.panel?.let { CloudDialogs(model.cloud, it) }
+        model.cloud.panel?.let { panel -> key(panel.id) { CloudDialogs(model.cloud, panel) } }
 
         val pendingImport = model.pendingImport
         if (pendingImport != null && !model.busy && model.pendingExport == null && model.cloud.panel == null) {

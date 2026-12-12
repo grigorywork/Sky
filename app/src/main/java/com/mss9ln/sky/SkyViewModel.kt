@@ -458,7 +458,7 @@ internal class SkyViewModel(
         val selected = pages
         val options = preferences.exportOptions
         val name = preferences.nextFileStem().takeUnless { preferences.fileNameTemplate == PdfNameTemplate.SKY }
-        cloud.open(service, name) { exporter.upload(selected, options) }
+        cloud.open(service, name) { checkpoint -> exporter.upload(selected, options, checkpoint) }
     }
 
     fun clearCache() {
@@ -494,6 +494,11 @@ internal class SkyViewModel(
 
     fun showMessage(text: String) {
         message = text
+    }
+
+    override fun onCleared() {
+        cloud.close()
+        super.onCleared()
     }
 
     private fun canEdit(): Boolean {

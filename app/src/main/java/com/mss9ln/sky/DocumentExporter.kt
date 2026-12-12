@@ -75,7 +75,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     fun share(pages: List<Page>, options: ExportOptions, name: String): File =
         preparePdf(pages, options, SHARED, requireNotNull(pdfFileName(name)))
 
-    fun upload(pages: List<Page>, options: ExportOptions): File = preparePdf(pages, options, CLOUD)
+    fun upload(pages: List<Page>, options: ExportOptions, checkpoint: () -> Unit): File =
+        preparePdf(pages, options, CLOUD, checkpoint = checkpoint)
 
     fun clearCache(): Boolean {
         val exports = listOf(SHARED, CLOUD, PdfPreviews.DIRECTORY)
@@ -95,14 +96,21 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         return removed
     }
 
-    private fun preparePdf(pages: List<Page>, options: ExportOptions, directory: String, name: String? = null): File {
+    private fun preparePdf(
+        pages: List<Page>,
+        options: ExportOptions,
+        directory: String,
+        name: String? = null,
+        checkpoint: () -> Unit = {},
+    ): File {
+        checkpoint()
         val shared = File(cacheDir, directory).apply { mkdirs() }
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::deleteRecursively)
         val session = name?.let { Files.createTempDirectory(shared.toPath(), "send-").toFile() }
         val output = if (session == null) File.createTempFile("Sky-", ".pdf", shared) else File(session, requireNotNull(name))
         try {
-            writePdf(pages, options, output)
+            writePdf(pages, options, output, checkpoint)
             return output
         } catch (error: Exception) {
             if (session != null) session.deleteRecursively() else output.delete()
@@ -110,30 +118,33 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    private fun writePdf(pages: List<Page>, options: ExportOptions, file: File) {
+    private fun writePdf(pages: List<Page>, options: ExportOptions, file: File, checkpoint: () -> Unit = {}) {
         require(pages.isNotEmpty())
         PDDocument(scratchMemory()).use { output ->
             var textLayer: TextLayer? = null
             try {
                 OriginalPdf(output).use { original ->
                     for (page in pages) {
+                        checkpoint()
                         val source = store.source(page)
                         val native = page.preservesPdf
                         val layer = if (options.searchable && (!native || !original.hasText(source, page))) {
-                            textLayer ?: ocr.open(output).also { textLayer = it }
+                            textLayer ?: ocr.open(output, checkpoint).also { textLayer = it }
                         } else null
                         if (native) {
-                            original.copyPage(source, page, options.edge, layer)
+                            original.copyPage(source, page, options.edge, layer, checkpoint)
                         } else {
                             val inherited = if (page.pdfIndex != null && page.paperSize == null) {
                                 original.dimensions(source, page)
                             } else null
                             original.close()
-                            writeBitmapPage(output, page, options, inherited, layer)
+                            writeBitmapPage(output, page, options, inherited, layer, checkpoint)
                         }
                     }
                 }
+                checkpoint()
                 output.save(file)
+                checkpoint()
             } finally {
                 textLayer?.close()
             }
@@ -189,7 +200,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             return edit.pdfIndex in indexes
         }
 
-        fun copyPage(file: File, edit: Page, edge: Int, text: TextLayer?) {
+        fun copyPage(file: File, edit: Page, edge: Int, text: TextLayer?, checkpoint: () -> Unit) {
             val page = readPage(file, edit)
             if (bakedPages.add(requireNotNull(edit.pdfIndex))) bakePdfAppearances(requireNotNull(document), page)
             copyLayers()
@@ -222,7 +233,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             val x = fit?.x ?: crop.lowerLeftX
             val y = fit?.y ?: crop.lowerLeftY
             if (text != null) {
-                val image = PageImages.render(file, edit.copy(marks = emptyList()), edge, pdfCache = cacheDir)
+                val image = PageImages.render(file, edit.copy(marks = emptyList()), edge, pdfCache = cacheDir, checkpoint = checkpoint)
                 try {
                     writeNativeText(imported, image, text, nativeBounds, x, y)
                 } finally {
@@ -293,8 +304,12 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         options: ExportOptions,
         inherited: PaperBounds?,
         textLayer: TextLayer?,
+        checkpoint: () -> Unit,
     ) {
-        val image = PageImages.render(store.source(source), source, options.edge, applyFilter = true, pdfCache = cacheDir)
+        val image = PageImages.render(
+            store.source(source), source, options.edge,
+            applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint,
+        )
         try {
             val bounds = inherited ?: (source.paperSize ?: options.paperSize).points(image.width > image.height)
             val fit = bounds.fit(image.width.toFloat(), image.height.toFloat())

@@ -1,5 +1,6 @@
 package com.mss9ln.sky
 
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -132,6 +133,19 @@ internal object HttpsCloudTransport : CloudTransport {
         authorization: String?,
         headers: Map<String, String>,
         body: CloudBody?,
+    ): CloudResponse = exchange(url, method, authorization, headers, body, null)
+
+    fun registered(calls: CloudCallRegistry): CloudTransport = CloudTransport { url, method, authorization, headers, body ->
+        exchange(url, method, authorization, headers, body, calls)
+    }
+
+    private fun exchange(
+        url: String,
+        method: String,
+        authorization: String?,
+        headers: Map<String, String>,
+        body: CloudBody?,
+        calls: CloudCallRegistry?,
     ): CloudResponse {
         val request = Request.Builder().url(secureEndpoint(url).toString()).header("Accept", "application/json")
         headers.forEach(request::header)
@@ -143,20 +157,23 @@ internal object HttpsCloudTransport : CloudTransport {
                 override fun writeTo(sink: BufferedSink) = it.write(sink.outputStream())
             }
         }
-        return client.newCall(request.method(method, payload).build()).execute().use { reply ->
-            val text = reply.body?.charStream()?.use { reader ->
-                val result = StringBuilder()
-                val buffer = CharArray(4096)
-                while (true) {
-                    val count = reader.read(buffer)
-                    if (count == -1) break
-                    if (result.length + count > 524_288) throw CloudFailure("Ответ Диска слишком большой")
-                    result.append(buffer, 0, count)
-                }
-                result.toString()
-            }.orEmpty()
-            CloudResponse(reply.code, text, reply.header("Location"))
-        }
+        val call = client.newCall(request.method(method, payload).build())
+        return if (calls == null) read(call) else calls.execute(call) { read(call) }
+    }
+
+    private fun read(call: Call): CloudResponse = call.execute().use { reply ->
+        val text = reply.body?.charStream()?.use { reader ->
+            val result = StringBuilder()
+            val buffer = CharArray(4096)
+            while (true) {
+                val count = reader.read(buffer)
+                if (count == -1) break
+                if (result.length + count > 524_288) throw CloudFailure("Ответ Диска слишком большой")
+                result.append(buffer, 0, count)
+            }
+            result.toString()
+        }.orEmpty()
+        CloudResponse(reply.code, text, reply.header("Location"))
     }
 }
 

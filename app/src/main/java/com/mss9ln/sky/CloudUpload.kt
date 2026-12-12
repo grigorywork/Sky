@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -19,6 +20,7 @@ internal enum class CloudStage { CONNECT, FOLDERS, UPLOAD, DONE }
 
 internal data class CloudPanel(
     val service: CloudService,
+    val id: Long,
     val stage: CloudStage = CloudStage.CONNECT,
     val path: List<CloudFolder> = listOf(service.root),
     val folders: List<CloudFolder> = emptyList(),
@@ -33,56 +35,76 @@ internal data class CloudPanel(
     val folder get() = path.last()
 }
 
-internal class CloudUpload(private val scope: CoroutineScope) {
+internal class CloudUpload(
+    private val scope: CoroutineScope,
+    private val driveFor: (CloudService, CloudTransport) -> CloudDrive = { service, transport ->
+        when (service) {
+            CloudService.YANDEX -> YandexDrive(transport)
+            CloudService.GOOGLE -> GoogleDrive(transport)
+        }
+    },
+) {
     var panel by mutableStateOf<CloudPanel?>(null)
         private set
 
-    private val drives = mapOf(CloudService.YANDEX to YandexDrive(), CloudService.GOOGLE to GoogleDrive())
+    private var latestId = 0L
+    private var operation: Job? = null
+    private var uploadAttempt: Any? = null
     private var token: String? = null
-    private var prepare: (() -> File)? = null
+    private var prepare: ((() -> Unit) -> File)? = null
     private var document: CloudDocument? = null
 
-    fun open(service: CloudService, filename: String?, prepare: () -> File) {
+    fun open(service: CloudService, filename: String?, prepare: (() -> Unit) -> File) {
         if (panel != null) return
         this.prepare = prepare
         val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-        panel = CloudPanel(service, filename = filename ?: "Sky-" + date + "-" + UUID.randomUUID().toString().take(6))
+        panel = CloudPanel(service, ++latestId, filename = filename ?: "Sky-" + date + "-" + UUID.randomUUID().toString().take(6))
     }
 
     fun close() {
-        if (panel?.busy == true) return
-        discardDocument()
+        val pending = operation
+        val file = document?.file
+        operation = null
+        uploadAttempt = null
+        document = null
         token = null
         prepare = null
         panel = null
+        pending?.cancel()
+        if (pending == null) file?.delete()
+        else if (file != null) pending.invokeOnCompletion { file.delete() }
     }
 
-    fun startConnection(service: CloudService): Boolean {
-        val current = panel ?: return false
-        if (current.service != service || current.stage != CloudStage.CONNECT || current.busy) return false
+    fun startConnection(id: Long, service: CloudService): Boolean {
+        val current = connection(id, service) ?: return false
+        if (current.busy) return false
         panel = current.copy(busy = true, error = null)
         return true
     }
 
-    fun connectionError(service: CloudService, message: String?) {
-        val current = panel ?: return
-        if (current.service == service && current.stage == CloudStage.CONNECT) {
-            panel = current.copy(busy = false, error = message)
-        }
+    fun isConnecting(id: Long, service: CloudService): Boolean = connection(id, service)?.busy == true
+
+    fun connectionError(id: Long, service: CloudService, message: String?) {
+        val current = connection(id, service) ?: return
+        panel = current.copy(busy = false, error = message)
     }
 
-    fun connected(service: CloudService, accessToken: String) {
-        val current = panel ?: return
-        if (current.service != service || current.stage != CloudStage.CONNECT) return
+    fun connected(id: Long, service: CloudService, accessToken: String) {
+        val current = connection(id, service) ?: return
         val credential = accessToken.trim()
         if (credential.isEmpty() || credential.length > 4096 || credential.any { it <= ' ' || it > '~' }) {
-            connectionError(service, "Проверьте токен доступа")
+            connectionError(id, service, "Проверьте токен доступа")
             return
         }
         token = credential
-        panel = CloudPanel(service, stage = CloudStage.FOLDERS, filename = current.filename)
+        panel = current.copy(stage = CloudStage.FOLDERS, busy = false, error = null, folders = emptyList(), next = null)
         loadFolders()
     }
+
+    private fun connection(id: Long, service: CloudService): CloudPanel? =
+        panel?.takeIf { it.id == id && it.service == service && it.stage == CloudStage.CONNECT }
+
+    private fun active(state: CloudPanel): Boolean = panel?.id == state.id
 
     fun openFolder(folder: CloudFolder) {
         val state = panel ?: return
@@ -109,17 +131,18 @@ internal class CloudUpload(private val scope: CoroutineScope) {
         if (state.stage != CloudStage.FOLDERS || state.busy) return
         val next = if (more) state.next ?: return else null
         panel = state.copy(busy = true, error = null)
-        scope.launch {
+        operation = scope.launch {
             try {
-                val data = withContext(Dispatchers.IO) {
-                    drives.getValue(state.service).folders(access, state.folder, next)
+                val data = driveOperation { transport, _ ->
+                    driveFor(state.service, transport).folders(access, state.folder, next)
                 }
+                if (!active(state)) return@launch
                 val all = if (more) (state.folders + data.folders).distinctBy(CloudFolder::id) else data.folders
                 panel = state.copy(folders = all, next = data.next, busy = false, error = null)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                fail(state, error, "Папка не открылась")
+                if (active(state)) fail(state, error, "Папка не открылась")
             }
         }
     }
@@ -131,33 +154,48 @@ internal class CloudUpload(private val scope: CoroutineScope) {
         if (state.stage != CloudStage.FOLDERS || state.busy) return
         val name = pdfFileName(state.filename) ?: return
         if (document?.name != name) discardDocument()
+        val existing = document
+        val attempt = Any()
+        uploadAttempt = attempt
         panel = state.copy(stage = CloudStage.UPLOAD, busy = true, error = null, percent = null)
-        scope.launch {
+        operation = scope.launch {
+            var unclaimed: File? = null
             try {
-                val uploaded = withContext(Dispatchers.IO) {
+                val file = existing ?: withContext(Dispatchers.IO) {
                     val context = currentCoroutineContext()
-                    val file = document ?: prepareDocument(create, name, context::ensureActive).also { document = it }
+                    val prepared = create(context::ensureActive)
+                    unclaimed = prepared
+                    CloudDocument(prepared, name, context::ensureActive)
+                }.also {
+                    document = it
+                    unclaimed = null
+                }
+                driveOperation { transport, checkpoint ->
                     var previous = 0
-                    drives.getValue(state.service).upload(access, state.folder, file, context::ensureActive) { sent ->
+                    driveFor(state.service, transport).upload(access, state.folder, file, checkpoint) { sent ->
                         val percent = (100 * sent / file.size.coerceAtLeast(1)).toInt().coerceIn(0, 99)
                         if (percent > previous) {
                             previous = percent
                             scope.launch {
-                                val active = panel
-                                if (active?.stage == CloudStage.UPLOAD) panel = active.copy(percent = percent)
+                                val shown = panel
+                                if (uploadAttempt === attempt && shown?.stage == CloudStage.UPLOAD) {
+                                    panel = shown.copy(percent = percent)
+                                }
                             }
                         }
                     }
-                    file
                 }
+                if (!active(state)) return@launch
                 discardDocument()
                 panel = state.copy(
-                    stage = CloudStage.DONE, busy = false, error = null, uploadedName = uploaded.name,
+                    stage = CloudStage.DONE, busy = false, error = null, uploadedName = file.name,
                 )
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                fail(state.copy(retryUpload = true), error, "Загрузка не завершилась")
+                if (active(state)) fail(state.copy(retryUpload = true), error, "Загрузка не завершилась")
+            } finally {
+                unclaimed?.delete()
             }
         }
     }
@@ -172,22 +210,14 @@ internal class CloudUpload(private val scope: CoroutineScope) {
         )
     }
 
-    private fun prepareDocument(create: () -> File, name: String, checkpoint: () -> Unit): CloudDocument {
-        val file = create()
-        try {
-            return CloudDocument(file, name, checkpoint)
-        } catch (error: Exception) {
-            file.delete()
-            throw error
-        }
-    }
-
     private fun fail(state: CloudPanel, error: Exception, fallback: String) {
         val message = (error as? CloudFailure)?.message ?: fallback
         if ((error as? CloudFailure)?.status == 401) {
-            discardDocument()
             token = null
-            panel = CloudPanel(state.service, error = message, filename = state.filename)
+            panel = state.copy(
+                stage = CloudStage.CONNECT, busy = false, error = message, folders = emptyList(), next = null,
+                percent = null, retryUpload = state.retryUpload && document != null,
+            )
         } else {
             panel = state.copy(busy = false, error = message)
         }

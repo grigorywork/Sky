@@ -47,7 +47,7 @@ internal fun CloudDialogs(upload: CloudUpload, panel: CloudPanel) {
         CloudStage.CONNECT -> ConnectDialog(upload, panel)
         CloudStage.FOLDERS -> FolderDialog(upload, panel)
         CloudStage.UPLOAD -> AlertDialog(
-            onDismissRequest = {},
+            onDismissRequest = upload::close,
             title = { Text(panel.service.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -57,7 +57,7 @@ internal fun CloudDialogs(upload: CloudUpload, panel: CloudPanel) {
                     else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
                 }
             },
-            confirmButton = {},
+            confirmButton = { TextButton(onClick = upload::close) { Text("Отмена") } },
         )
         CloudStage.DONE -> AlertDialog(
             onDismissRequest = upload::close,
@@ -82,9 +82,9 @@ private fun ConnectDialog(upload: CloudUpload, panel: CloudPanel) {
     val yandexLauncher = if (yandex != null) {
         rememberLauncherForActivityResult(yandex.contract) { result ->
             when (result) {
-                is YandexAuthResult.Success -> upload.connected(CloudService.YANDEX, result.token.value)
-                is YandexAuthResult.Failure -> upload.connectionError(CloudService.YANDEX, "Вход в Яндекс Диск не удался")
-                YandexAuthResult.Cancelled -> upload.connectionError(CloudService.YANDEX, null)
+                is YandexAuthResult.Success -> upload.connected(panel.id, CloudService.YANDEX, result.token.value)
+                is YandexAuthResult.Failure -> upload.connectionError(panel.id, CloudService.YANDEX, "Вход в Яндекс Диск не удался")
+                YandexAuthResult.Cancelled -> upload.connectionError(panel.id, CloudService.YANDEX, null)
             }
         }
     } else null
@@ -92,27 +92,27 @@ private fun ConnectDialog(upload: CloudUpload, panel: CloudPanel) {
     val googleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val data = result.data
         if (result.resultCode != Activity.RESULT_OK || activity == null || data == null) {
-            upload.connectionError(CloudService.GOOGLE, null)
+            upload.connectionError(panel.id, CloudService.GOOGLE, null)
         } else {
             try {
                 val access = Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data).accessToken
-                finishGoogleConnection(upload, access)
+                finishGoogleConnection(upload, panel.id, access)
             } catch (error: ApiException) {
-                upload.connectionError(CloudService.GOOGLE, googleError(error))
+                upload.connectionError(panel.id, CloudService.GOOGLE, googleError(error))
             }
         }
     }
 
     val startSignIn: () -> Unit = {
-        if (upload.startConnection(panel.service)) {
+        if (upload.startConnection(panel.id, panel.service)) {
             when (panel.service) {
                 CloudService.YANDEX -> {
                     if (yandexLauncher == null) {
-                        upload.connectionError(CloudService.YANDEX, "В этой сборке нужен токен доступа")
+                        upload.connectionError(panel.id, CloudService.YANDEX, "В этой сборке нужен токен доступа")
                         manual = true
                     } else {
                         runCatching { yandexLauncher.launch(YandexAuthLoginOptions()) }.onFailure {
-                            upload.connectionError(CloudService.YANDEX, "Вход в Яндекс Диск не открылся")
+                            upload.connectionError(panel.id, CloudService.YANDEX, "Вход в Яндекс Диск не открылся")
                         }
                     }
                 }
@@ -120,7 +120,7 @@ private fun ConnectDialog(upload: CloudUpload, panel: CloudPanel) {
                     if (activity == null ||
                         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity) != ConnectionResult.SUCCESS
                     ) {
-                        upload.connectionError(CloudService.GOOGLE, "Сервисы Google Play недоступны")
+                        upload.connectionError(panel.id, CloudService.GOOGLE, "Сервисы Google Play недоступны")
                         manual = true
                     } else {
                         val request = AuthorizationRequest.builder()
@@ -128,19 +128,20 @@ private fun ConnectDialog(upload: CloudUpload, panel: CloudPanel) {
                             .build()
                         Identity.getAuthorizationClient(activity).authorize(request)
                             .addOnSuccessListener { result ->
+                                if (!upload.isConnecting(panel.id, CloudService.GOOGLE)) return@addOnSuccessListener
                                 val resolution = result.pendingIntent
                                 if (resolution != null) {
                                     runCatching {
                                         googleLauncher.launch(IntentSenderRequest.Builder(resolution).build())
                                     }.onFailure {
-                                        upload.connectionError(CloudService.GOOGLE, "Вход в Google Диск не открылся")
+                                        upload.connectionError(panel.id, CloudService.GOOGLE, "Вход в Google Диск не открылся")
                                     }
-                                } else finishGoogleConnection(upload, result.accessToken)
+                                } else finishGoogleConnection(upload, panel.id, result.accessToken)
                             }
                             .addOnFailureListener { error ->
-                                upload.connectionError(CloudService.GOOGLE, googleError(error))
+                                upload.connectionError(panel.id, CloudService.GOOGLE, googleError(error))
                             }
-                            .addOnCanceledListener { upload.connectionError(CloudService.GOOGLE, null) }
+                            .addOnCanceledListener { upload.connectionError(panel.id, CloudService.GOOGLE, null) }
                     }
                 }
             }
@@ -172,14 +173,14 @@ private fun ConnectDialog(upload: CloudUpload, panel: CloudPanel) {
         confirmButton = {
             if (manual) {
                 TextButton(enabled = token.isNotBlank() && !panel.busy, onClick = {
-                    upload.connected(panel.service, token)
+                    upload.connected(panel.id, panel.service, token)
                     token = ""
                 }) { Text("Подключить") }
             } else {
                 TextButton(enabled = !panel.busy, onClick = startSignIn) { Text("Войти") }
             }
         },
-        dismissButton = { TextButton(enabled = !panel.busy, onClick = upload::close) { Text("Отмена") } },
+        dismissButton = { TextButton(onClick = upload::close) { Text("Отмена") } },
     )
 }
 
@@ -230,13 +231,13 @@ private fun FolderDialog(upload: CloudUpload, panel: CloudPanel) {
                 Text(if (panel.retryUpload) "Повторить" else "Загрузить сюда")
             }
         },
-        dismissButton = { TextButton(enabled = !panel.busy, onClick = upload::close) { Text("Отмена") } },
+        dismissButton = { TextButton(onClick = upload::close) { Text("Отмена") } },
     )
 }
 
-private fun finishGoogleConnection(upload: CloudUpload, access: String?) {
-    if (access.isNullOrBlank()) upload.connectionError(CloudService.GOOGLE, "Google Диск не выдал доступ")
-    else upload.connected(CloudService.GOOGLE, access)
+private fun finishGoogleConnection(upload: CloudUpload, id: Long, access: String?) {
+    if (access.isNullOrBlank()) upload.connectionError(id, CloudService.GOOGLE, "Google Диск не выдал доступ")
+    else upload.connected(id, CloudService.GOOGLE, access)
 }
 
 private fun googleError(error: Exception): String =
