@@ -54,8 +54,12 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    fun share(pages: List<Page>, edge: Int): File {
-        val shared = File(cacheDir, "shared").apply { mkdirs() }
+    fun share(pages: List<Page>, edge: Int): File = preparePdf(pages, edge, "shared")
+
+    fun upload(pages: List<Page>, edge: Int): File = preparePdf(pages, edge, "cloud")
+
+    private fun preparePdf(pages: List<Page>, edge: Int, directory: String): File {
+        val shared = File(cacheDir, directory).apply { mkdirs() }
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::delete)
         val output = File.createTempFile("Sky-", ".pdf", shared)

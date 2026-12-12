@@ -1,6 +1,9 @@
 package com.mss9ln.sky
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,7 +77,7 @@ private val PreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 @Composable
 internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> =
-    produceState<Result<Bitmap>?>(null, file, page.pdfIndex, page.turns, page.crop, edge) {
+    produceState<Result<Bitmap>?>(null, file, page.pdfIndex, page.turns, page.crop, page.region, edge) {
         value = null
         value = withContext(PreviewDispatcher) {
             try {
@@ -93,10 +96,11 @@ internal fun EditorScreen(
     onOpen: () -> Unit,
     onPdf: () -> Unit,
     onImages: (ExportFormat, Boolean) -> Unit,
-    onShare: () -> Unit,
-    onDisk: () -> Unit,
+    onShare: (ShareDestination) -> Unit,
+    onCloud: (CloudService) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var destinations by remember { mutableStateOf(false) }
     var imageFormat by remember { mutableStateOf<ExportFormat?>(null) }
     val page = model.current
     val enabled = !model.busy && model.pendingExport == null
@@ -163,8 +167,10 @@ internal fun EditorScreen(
                                 menu = false
                                 action()
                             }
-                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item(onShare) })
-                            DropdownMenuItem(text = { Text("Яндекс Диск") }, onClick = { item(onDisk) })
+                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item { destinations = true } })
+                            CloudService.entries.forEach { service ->
+                                DropdownMenuItem(text = { Text(service.title) }, onClick = { item { onCloud(service) } })
+                            }
                             DropdownMenuItem(text = { Text("PNG") }, onClick = { item { imageFormat = ExportFormat.PNG } })
                             DropdownMenuItem(text = { Text("JPEG") }, onClick = { item { imageFormat = ExportFormat.JPEG } })
                             DropdownMenuItem(text = { Text("Переснять") }, onClick = { item(model::showReplacement) })
@@ -174,6 +180,24 @@ internal fun EditorScreen(
                 }
             }
         }
+    }
+
+    if (destinations) {
+        AlertDialog(
+            onDismissRequest = { destinations = false },
+            title = { Text("Поделиться PDF") },
+            text = {
+                Column {
+                    ShareDestination.entries.forEach { target ->
+                        TextButton(
+                            onClick = { destinations = false; onShare(target) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) { Text(target.label) }
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
 
     imageFormat?.let { format ->
@@ -197,10 +221,15 @@ private fun Filters(current: PageFilter, enabled: Boolean, onFilter: (PageFilter
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
         PageFilter.entries.forEach { filter ->
             val active = current == filter
+            val background by animateColorAsState(
+                if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                tween(140),
+                label = "Filter selection",
+            )
             Box(
                 Modifier.weight(if (filter == PageFilter.ORIGINAL) 1.24f else 1f).heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                    .background(background)
                     .clickable(enabled = enabled, role = Role.Button) { onFilter(filter) }
                     .semantics { selected = active },
                 contentAlignment = Alignment.Center,
@@ -228,7 +257,8 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
                 val move by rememberUpdatedState<(Int) -> Unit>({ model.move(page.id, it) })
                 var offset by remember(page.id) { mutableFloatStateOf(0f) }
                 Box(
-                    Modifier.size(58.dp, 68.dp).zIndex(if (offset == 0f) 0f else 1f)
+                    Modifier.animateItem(fadeInSpec = tween(130), placementSpec = tween(170), fadeOutSpec = tween(100))
+                        .size(58.dp, 68.dp).zIndex(if (offset == 0f) 0f else 1f)
                         .graphicsLayer { translationX = offset }.clip(RoundedCornerShape(12.dp))
                         .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
                         .semantics { contentDescription = "Страница " + (position + 1); this.selected = selected }
@@ -267,12 +297,16 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
 private fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
     val result by pageBitmap(file, page, edge)
     val bitmap = result?.getOrNull()
+    val previewModifier = if (edge > 160) {
+        val opacity by animateFloatAsState(if (bitmap != null) 1f else 0f, tween(140), label = "Page preview")
+        modifier.graphicsLayer { alpha = opacity }
+    } else modifier
     if (bitmap != null) {
         val color = remember(bitmap, page.filter) {
             PageImages.filterMatrix(bitmap, page.filter)?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
         }
         Image(
-            bitmap.asImageBitmap(), contentDescription = null, modifier = modifier,
+            bitmap.asImageBitmap(), contentDescription = null, modifier = previewModifier,
             contentScale = ContentScale.Fit, colorFilter = color,
         )
     } else if (result?.isFailure == true && edge > 160) {

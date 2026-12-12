@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -29,9 +33,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -45,10 +51,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -56,6 +68,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +79,7 @@ internal fun CaptureScreen(
     lensSheet: Boolean,
     onLensSheet: (Boolean) -> Unit,
     onOpen: () -> Unit,
+    controlsProgress: () -> Float,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -92,6 +107,14 @@ internal fun CaptureScreen(
     var ready by remember(chosen?.id) { mutableStateOf(false) }
     var error by remember(chosen?.id) { mutableStateOf<String?>(null) }
     var preview by remember(chosen?.id) { mutableStateOf<CameraPreview?>(null) }
+    var shotIsBook by remember { mutableStateOf(false) }
+    val book = model.canSwitchCaptureMode && model.preferences.book
+    val review = model.captureReview
+    val cameraReady = ready && !model.busy && review == null
+
+    LaunchedEffect(lensSheet, lenses) {
+        if (lensSheet && lenses != null && available.size < 2) onLensSheet(false)
+    }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF142231))) {
         if (allowed && chosen != null) {
@@ -104,14 +127,37 @@ internal fun CaptureScreen(
                         if (it) error = null
                     },
                     onError = { error = it },
-                    onPhoto = model::captured,
+                    onPhoto = { file -> model.captured(file, shotIsBook) },
                 )
             }
         }
-        if (allowed && ready && model.preferences.guides) CaptureGuides()
+        if (allowed && ready && review == null) CaptureGuides(model.preferences.guides, book)
+
+        if (review != null) {
+            val result by pageBitmap(model.source(review.page), review.page, 1100)
+            val bitmap = result?.getOrNull()
+            val reveal = remember(review.page.id) { Animatable(0f) }
+            LaunchedEffect(review.page.id, result) {
+                if (result == null) return@LaunchedEffect
+                if (bitmap != null) {
+                    launch { reveal.animateTo(1f, tween(120)) }
+                    delay(1850)
+                    reveal.animateTo(0f, tween(150))
+                }
+                model.finishCaptureReview(review.page.id)
+            }
+            if (bitmap != null) {
+                Image(
+                    bitmap.asImageBitmap(), "Снимок",
+                    Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(Color.Black),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        }
 
         Row(
-            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xA0000000), Color.Transparent)))
+            Modifier.fillMaxWidth().graphicsLayer { alpha = .45f + .55f * controlsProgress() }
+                .background(Brush.verticalGradient(listOf(Color(0xA0000000), Color.Transparent)))
                 .safeDrawingPadding().padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -145,15 +191,48 @@ internal fun CaptureScreen(
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .graphicsLayer { alpha = .45f + .55f * controlsProgress() }
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8000000))))
                 .safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (chosen != null) {
-                FilledTonalButton(onClick = { onLensSheet(true) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(chosen.title, Modifier.padding(end = 4.dp))
-                    Icon(Icons.Filled.KeyboardArrowDown, "Выбор камеры")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (available.size > 1) {
+                        FilledTonalButton(
+                            onClick = { onLensSheet(true) }, enabled = !model.busy && review == null,
+                            modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                chosen.title,
+                                Modifier.weight(1f, fill = false).padding(end = 4.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(Icons.Filled.KeyboardArrowDown, "Выбор камеры")
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = RoundedCornerShape(24.dp),
+                        ) {
+                            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                                Text(chosen.title, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                    if (model.canSwitchCaptureMode) {
+                        FilledTonalButton(
+                            onClick = model.preferences::toggleBook, enabled = cameraReady,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                                .semantics { selected = book },
+                        ) {
+                            if (book) Icon(Icons.Filled.Check, null, Modifier.size(18.dp).padding(end = 2.dp))
+                            Text("Книга")
+                        }
+                    }
                 }
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 66.dp)) {
@@ -164,7 +243,10 @@ internal fun CaptureScreen(
                     Text("Открыть")
                 }
                 Box(Modifier.align(Alignment.Center)) {
-                    Shutter(ready && !model.busy) { preview?.capture() }
+                    Shutter(cameraReady) {
+                        shotIsBook = book
+                        preview?.capture()
+                    }
                 }
                 FilledTonalButton(
                     onClick = { model.show(SkyScreen.EDITOR) },
@@ -175,7 +257,7 @@ internal fun CaptureScreen(
         }
     }
 
-    if (lensSheet && chosen != null) {
+    if (lensSheet && chosen != null && available.size > 1) {
         ModalBottomSheet(onDismissRequest = { onLensSheet(false) }) {
             Text("Камера", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
             available.forEach { option ->
@@ -239,18 +321,26 @@ private fun Shutter(enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CaptureGuides() {
+private fun CaptureGuides(corners: Boolean, book: Boolean) {
     Canvas(Modifier.fillMaxSize()) {
         val x = size.width * 0.12f
         val y = size.height * 0.24f
         val stroke = 2.dp.toPx()
         val corner = 24.dp.toPx()
-        for (signX in listOf(1, -1)) {
-            for (signY in listOf(1, -1)) {
-                val start = Offset(if (signX > 0) x else size.width - x, if (signY > 0) y else size.height - y)
-                drawLine(Color(0xC0CFE9FF), start, start + Offset(signX * corner, 0f), stroke)
-                drawLine(Color(0xC0CFE9FF), start, start + Offset(0f, signY * corner), stroke)
+        if (corners) {
+            for (signX in listOf(1, -1)) {
+                for (signY in listOf(1, -1)) {
+                    val start = Offset(if (signX > 0) x else size.width - x, if (signY > 0) y else size.height - y)
+                    drawLine(Color(0xC0CFE9FF), start, start + Offset(signX * corner, 0f), stroke)
+                    drawLine(Color(0xC0CFE9FF), start, start + Offset(0f, signY * corner), stroke)
+                }
             }
+        }
+        if (book) {
+            drawLine(
+                Color(0xE0CFE9FF), Offset(size.width / 2f, y), Offset(size.width / 2f, size.height - y),
+                strokeWidth = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())),
+            )
         }
     }
 }

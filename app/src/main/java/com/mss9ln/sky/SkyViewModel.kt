@@ -29,6 +29,8 @@ internal class SkyPreferences(application: Application) {
         private set
     var quality by mutableStateOf(saved.getBoolean("quality", true))
         private set
+    var book by mutableStateOf(saved.getBoolean("book", false))
+        private set
     var appearance by mutableStateOf(
         Appearance.entries.find { it.name == saved.getString("appearance", null) } ?: Appearance.SYSTEM,
     )
@@ -48,6 +50,11 @@ internal class SkyPreferences(application: Application) {
         saved.edit().putBoolean("quality", quality).apply()
     }
 
+    fun toggleBook() {
+        book = !book
+        saved.edit().putBoolean("book", book).apply()
+    }
+
     fun chooseAppearance(value: Appearance) {
         appearance = value
         saved.edit().putString("appearance", value.name).apply()
@@ -61,12 +68,14 @@ internal class SkyPreferences(application: Application) {
 
 internal data class ImportRequest(val uris: List<Uri>)
 internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>)
-internal data class PreparedShare(val uri: Uri, val toDisk: Boolean)
+internal data class PreparedShare(val uri: Uri, val destination: ShareDestination)
+internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
 internal class SkyViewModel(private val application: Application) : AndroidViewModel(application) {
     private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
     private val exporter = DocumentExporter(store, application.cacheDir)
     val preferences = SkyPreferences(application)
+    val cloud = CloudUpload(viewModelScope)
 
     var screen by mutableStateOf(SkyScreen.CAMERA)
         private set
@@ -84,6 +93,8 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         private set
     var preparedShare by mutableStateOf<PreparedShare?>(null)
         private set
+    var captureReview by mutableStateOf<CaptureReview?>(null)
+        private set
     var settingsBack = SkyScreen.CAMERA
         private set
     var cameraBack = false
@@ -92,6 +103,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     private var failedLoad = false
 
     val current get() = pages.find { it.id == selection }
+    val canSwitchCaptureMode get() = replacement == null
 
     init {
         PDFBoxResourceLoader.init(application)
@@ -104,6 +116,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     fun source(page: Page) = store.source(page)
 
     fun show(destination: SkyScreen) {
+        captureReview = null
         if (destination == SkyScreen.SETTINGS) settingsBack = screen
         if (destination != SkyScreen.SETTINGS) replacement = null
         cameraBack = false
@@ -168,29 +181,36 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
     }
 
-    fun captured(file: File) {
-        if (!canEdit()) {
+    fun captured(file: File, book: Boolean) {
+        if (!canEdit() || captureReview != null) {
             file.delete()
             return
         }
         val replaceId = replacement
         val existing = pages
+        val replace = existing.any { it.id == replaceId }
         replacement = null
         task("Фото не сохранилось") {
-            val next = withContext(Dispatchers.IO) {
-                val captured = store.capture(file)
-                val result = if (existing.any { it.id == replaceId }) {
-                    existing.map { if (it.id == replaceId) captured.copy(id = it.id) else it }
+            val (next, first) = withContext(Dispatchers.IO) {
+                val captured = store.capture(file, book && !replace)
+                val result = if (replace) {
+                    existing.map { if (it.id == replaceId) captured.single().copy(id = it.id) else it }
                 } else {
                     existing + captured
                 }
                 store.save(result)
-                result to (replaceId?.takeIf { id -> result.any { it.id == id } } ?: captured.id)
+                result to captured.first()
             }
-            pages = next.first
-            selection = next.second
-            show(SkyScreen.EDITOR)
+            pages = next
+            selection = if (replace) replaceId else first.id
+            if (screen == SkyScreen.CAMERA) captureReview = CaptureReview(first.copy(region = Crop.Full), replace)
         }
+    }
+
+    fun finishCaptureReview(id: String) {
+        val review = captureReview?.takeIf { it.page.id == id } ?: return
+        captureReview = null
+        if (review.returnToEditor) show(SkyScreen.EDITOR)
     }
 
     fun rotate() = edit { it.rotate() }
@@ -254,15 +274,22 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
     }
 
-    fun share(toDisk: Boolean) {
+    fun share(destination: ShareDestination) {
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
         val edge = preferences.edge
         task("PDF не подготовлен") {
             val file = withContext(Dispatchers.IO) { exporter.share(selected, edge) }
             val uri = FileProvider.getUriForFile(application, application.packageName + ".files", file)
-            preparedShare = PreparedShare(uri, toDisk)
+            preparedShare = PreparedShare(uri, destination)
         }
+    }
+
+    fun openCloud(service: CloudService) {
+        if (!canEdit() || pages.isEmpty()) return
+        val selected = pages
+        val edge = preferences.edge
+        cloud.open(service) { exporter.upload(selected, edge) }
     }
 
     fun clearShare() {
@@ -282,7 +309,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             message = "Черновик не открылся"
             return false
         }
-        return !busy && pendingExport == null
+        return !busy && pendingExport == null && preparedShare == null && cloud.panel == null
     }
 
     private fun task(errorText: String, onError: () -> Unit = {}, block: suspend () -> Unit) {

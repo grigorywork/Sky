@@ -17,6 +17,7 @@ internal data class Lens(
     val facing: Int,
     val orientation: Int,
     val sensorFocal: Float?,
+    val focusDiopters: Float?,
     val preview: Size,
     val jpeg: Size,
     val autofocus: Boolean,
@@ -47,15 +48,16 @@ internal object CameraCatalog {
             emptyList()
         }
         val reference = main?.sensorFocal
-        return (logical + physical).filterNot { lens ->
-            val focal = lens.sensorFocal
-            lens.physicalId != null && lens.cameraId == main?.cameraId &&
-                lens.facing == main?.facing && focal != null && reference != null &&
-                abs(focal / reference - 1f) < 0.08f
-        }.mapIndexed { index, lens ->
+        val candidates = logical + physical
+        val macro = candidates.filter { lens ->
+            lens.id != main?.id && lens.facing == CameraCharacteristics.LENS_FACING_BACK &&
+                (lens.focusDiopters ?: 0f) >= maxOf(10f, (main?.focusDiopters ?: 0f) * 1.4f)
+        }.maxByOrNull { it.focusDiopters ?: 0f }
+        val named = candidates.mapIndexed { index, lens ->
             val ratio = if (reference != null) lens.sensorFocal?.div(reference) else null
             val title = when {
                 lens.id == main?.id -> "1× · Основная"
+                lens.id == macro?.id -> "Макро"
                 lens.isFront -> "Фронтальная"
                 ratio == null -> "Камера " + (index + 1)
                 else -> {
@@ -63,11 +65,15 @@ internal object CameraCatalog {
                     when {
                         ratio < 0.85f -> zoom + "× · Сверхширокая"
                         ratio > 1.25f -> zoom + "× · Теле"
-                        else -> zoom + "× · Камера"
+                        else -> zoom + "× · Камера " + (index + 1)
                     }
                 }
             }
             lens.copy(title = title)
+        }
+        val counts = named.groupingBy(Lens::title).eachCount()
+        return named.mapIndexed { index, lens ->
+            if (counts.getValue(lens.title) == 1) lens else lens.copy(title = lens.title + " · " + (index + 1))
         }
     }
 
@@ -96,6 +102,7 @@ internal object CameraCatalog {
             characteristics.get(CameraCharacteristics.LENS_FACING) ?: return null,
             characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
             if (sensor != null && sensor > 0f && focal != null) focal * 36f / sensor else null,
+            characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
             preview, jpeg,
             characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,

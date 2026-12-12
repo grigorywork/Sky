@@ -38,4 +38,18 @@ class DocumentTest {
     fun emptyCropIsRejected() {
         Crop(left = .5f, right = .5f)
     }
+
+    @Test
+    fun bookShotHasTwoIndependentPagesAndOneOriginal() {
+        val (left, right) = capturedPages("capture.jpg", book = true)
+        assertEquals("capture.jpg", left.source)
+        assertEquals(left.source, right.source)
+        assertFalse(left.id == right.id)
+        assertEquals(Crop(right = .5f), left.region)
+        assertEquals(Crop(left = .5f), right.region)
+        assertEquals(Crop.Full, right.crop)
+        assertEquals(left.region, left.copy(crop = Crop(top = .2f)).rotate().region)
+        assertEquals(0, right.turns)
+        assertEquals(Crop.Full, capturedPages("capture.jpg", book = false).single().region)
+    }
 }

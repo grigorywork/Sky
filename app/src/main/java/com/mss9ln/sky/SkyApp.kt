@@ -1,7 +1,6 @@
 package com.mss9ln.sky
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,10 +8,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
@@ -28,6 +32,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
@@ -67,6 +73,7 @@ internal fun SkyApp(model: SkyViewModel) {
     }
     val snackbar = remember { SnackbarHostState() }
     var lensSheet by rememberSaveable { mutableStateOf(false) }
+    var emailChoices by remember { mutableStateOf<List<Pair<String, Intent>>>(emptyList()) }
 
     LaunchedEffect(isDark, model.screen) {
         val transparent = android.graphics.Color.TRANSPARENT
@@ -123,26 +130,25 @@ internal fun SkyApp(model: SkyViewModel) {
     }
     LaunchedEffect(model.preparedShare) {
         val share = model.preparedShare ?: return@LaunchedEffect
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = ExportFormat.PDF.mime
-            putExtra(Intent.EXTRA_STREAM, share.uri)
-            clipData = ClipData.newRawUri("Sky PDF", share.uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
         try {
-            if (share.toDisk) {
-                send.setPackage("ru.yandex.disk")
-                context.startActivity(send)
+            if (share.destination == ShareDestination.EMAIL) {
+                val targets = emailTargets(context, share.uri)
+                when (targets.size) {
+                    0 -> model.showMessage("Почтовое приложение не найдено")
+                    1 -> context.startActivity(targets.single().second)
+                    else -> emailChoices = targets
+                }
             } else {
-                context.startActivity(Intent.createChooser(send, null))
+                openShare(context, share)
             }
         } catch (_: ActivityNotFoundException) {
-            if (share.toDisk) {
-                model.showMessage("Выберите Яндекс Диск в хранилищах")
-                exportPdf()
-            } else {
-                model.showMessage("Нет приложения для отправки")
+            val label = when (share.destination) {
+                ShareDestination.TELEGRAM -> "Telegram недоступен"
+                ShareDestination.MAX -> "MAX недоступен"
+                ShareDestination.EMAIL -> "Почтовое приложение недоступно"
+                ShareDestination.OTHER -> "Нет приложения для отправки"
             }
+            model.showMessage(label)
         } finally {
             model.clearShare()
         }
@@ -151,40 +157,31 @@ internal fun SkyApp(model: SkyViewModel) {
     MaterialTheme(colorScheme = if (isDark) DarkColors else LightColors) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
-                when (model.screen) {
-                    SkyScreen.CAMERA -> CaptureScreen(
-                        model = model,
-                        lensSheet = lensSheet,
-                        onLensSheet = { lensSheet = it },
-                        onOpen = { openFiles.launch(arrayOf("image/*", "application/pdf")) },
-                    )
-                    SkyScreen.EDITOR -> EditorScreen(
-                        model = model,
-                        onOpen = { openFiles.launch(arrayOf("image/*", "application/pdf")) },
-                        onPdf = exportPdf,
-                        onImages = exportImages,
-                        onShare = { model.share(toDisk = false) },
-                        onDisk = { model.share(toDisk = true) },
-                    )
-                    SkyScreen.CROP -> model.current?.let { page ->
-                        CropScreen(
-                            original = model.source(page),
-                            page = page,
-                            onClose = { model.show(SkyScreen.EDITOR) },
-                            onDone = { crop ->
-                                model.crop(crop)
-                                model.show(SkyScreen.EDITOR)
-                            },
+                val destination = model.screen
+                var shown by remember { mutableStateOf(false) }
+                val entry = remember(destination) { Animatable(if (shown) 0f else 1f) }
+                LaunchedEffect(entry) {
+                    shown = true
+                    entry.animateTo(1f, tween(180, easing = LinearOutSlowInEasing))
+                }
+                val screenMotion = if (destination == SkyScreen.CAMERA) Modifier else Modifier.graphicsLayer {
+                    val progress = entry.value
+                    alpha = .45f + .55f * progress
+                    translationY = 8.dp.toPx() * (1f - progress)
+                }
+                key(destination) {
+                    Box(Modifier.fillMaxSize().then(screenMotion)) {
+                        SkyDestination(
+                            model = model,
+                            destination = destination,
+                            lensSheet = lensSheet,
+                            onLensSheet = { lensSheet = it },
+                            cameraControls = { entry.value },
+                            onOpen = { openFiles.launch(arrayOf("image/*", "application/pdf")) },
+                            onPdf = exportPdf,
+                            onImages = exportImages,
                         )
                     }
-                    SkyScreen.SETTINGS -> SettingsScreen(
-                        preferences = model.preferences,
-                        lensName = model.preferences.lens?.let { key ->
-                            remember(key) { runCatching { CameraCatalog.read(context).find { it.id == key }?.title }.getOrNull() }
-                        } ?: "Основная",
-                        onBack = { model.show(model.settingsBack) },
-                        onLenses = { model.show(SkyScreen.CAMERA); lensSheet = true },
-                    )
                 }
 
                 if (model.busy) {
@@ -199,7 +196,34 @@ internal fun SkyApp(model: SkyViewModel) {
             }
         }
 
-        if (model.pendingImport != null && !model.busy && model.pendingExport == null) {
+        model.cloud.panel?.let { CloudDialogs(model.cloud, it) }
+
+        if (emailChoices.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { emailChoices = emptyList() },
+                title = { Text("Почта") },
+                text = {
+                    Column {
+                        emailChoices.forEach { (label, intent) ->
+                            TextButton(
+                                onClick = {
+                                    emailChoices = emptyList()
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        model.showMessage("Почтовое приложение недоступно")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) { Text(label) }
+                        }
+                    }
+                },
+                confirmButton = {},
+            )
+        }
+
+        if (model.pendingImport != null && !model.busy && model.pendingExport == null && model.cloud.panel == null) {
             if (model.pages.isEmpty()) {
                 LaunchedEffect(model.pendingImport) { model.import(add = false) }
             } else {
@@ -212,5 +236,55 @@ internal fun SkyApp(model: SkyViewModel) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SkyDestination(
+    model: SkyViewModel,
+    destination: SkyScreen,
+    lensSheet: Boolean,
+    onLensSheet: (Boolean) -> Unit,
+    cameraControls: () -> Float,
+    onOpen: () -> Unit,
+    onPdf: () -> Unit,
+    onImages: (ExportFormat, Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    when (destination) {
+        SkyScreen.CAMERA -> CaptureScreen(
+            model = model,
+            lensSheet = lensSheet,
+            onLensSheet = onLensSheet,
+            onOpen = onOpen,
+            controlsProgress = cameraControls,
+        )
+        SkyScreen.EDITOR -> EditorScreen(
+            model = model,
+            onOpen = onOpen,
+            onPdf = onPdf,
+            onImages = onImages,
+            onShare = model::share,
+            onCloud = model::openCloud,
+        )
+        SkyScreen.CROP -> model.current?.let { page ->
+            CropScreen(
+                original = model.source(page),
+                page = page,
+                onClose = { model.show(SkyScreen.EDITOR) },
+                onDone = { crop ->
+                    model.crop(crop)
+                    model.show(SkyScreen.EDITOR)
+                },
+            )
+        }
+        SkyScreen.SETTINGS -> SettingsScreen(
+            preferences = model.preferences,
+            lensName = model.preferences.lens?.let { key ->
+                remember(key) { runCatching { CameraCatalog.read(context).find { it.id == key }?.title }.getOrNull() }
+            } ?: "Основная",
+            onBack = { model.show(model.settingsBack) },
+            onLenses = { model.show(SkyScreen.CAMERA); onLensSheet(true) },
+        )
     }
 }

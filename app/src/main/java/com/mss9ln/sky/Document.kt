@@ -59,8 +59,15 @@ internal data class Page(
     val turns: Int = 0,
     val crop: Crop = Crop.Full,
     val filter: PageFilter = PageFilter.ORIGINAL,
+    val region: Crop = Crop.Full,
 ) {
-    val preservesPdf get() = pdfIndex != null && crop == Crop.Full && filter == PageFilter.ORIGINAL
+    val preservesPdf get() = pdfIndex != null && region == Crop.Full && crop == Crop.Full && filter == PageFilter.ORIGINAL
 
     fun rotate() = copy(turns = (turns + 1) % 4, crop = crop.rotateClockwise())
+}
+
+internal fun capturedPages(source: String, book: Boolean): List<Page> = if (book) {
+    listOf(Page(source, region = Crop(right = .5f)), Page(source, region = Crop(left = .5f)))
+} else {
+    listOf(Page(source))
 }

@@ -30,17 +30,12 @@ internal object PageImages {
     ): Bitmap {
         var bitmap = page.pdfIndex?.let { renderPdf(file, it, edge) } ?: readPhoto(file, edge)
         try {
+            bitmap = bitmap.cropTo(page.region)
             if (page.turns != 0) {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
-            if (page.crop != Crop.Full) {
-                val x = (page.crop.left * bitmap.width).roundToInt().coerceIn(0, bitmap.width - 1)
-                val y = (page.crop.top * bitmap.height).roundToInt().coerceIn(0, bitmap.height - 1)
-                val right = (page.crop.right * bitmap.width).roundToInt().coerceIn(x + 1, bitmap.width)
-                val bottom = (page.crop.bottom * bitmap.height).roundToInt().coerceIn(y + 1, bitmap.height)
-                bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, x, y, right - x, bottom - y))
-            }
+            bitmap = bitmap.cropTo(page.crop)
             if (applyFilter) {
                 val matrix = filterMatrix(bitmap, page.filter)
                 if (matrix != null || (whiteBackground && bitmap.hasAlpha())) {
@@ -60,6 +55,15 @@ internal object PageImages {
             bitmap.recycle()
             throw error
         }
+    }
+
+    private fun Bitmap.cropTo(region: Crop): Bitmap {
+        if (region == Crop.Full) return this
+        val x = (region.left * width).roundToInt().coerceIn(0, width - 1)
+        val y = (region.top * height).roundToInt().coerceIn(0, height - 1)
+        val right = (region.right * width).roundToInt().coerceIn(x + 1, width)
+        val bottom = (region.bottom * height).roundToInt().coerceIn(y + 1, height)
+        return replaceWith(Bitmap.createBitmap(this, x, y, right - x, bottom - y))
     }
 
     fun filterMatrix(bitmap: Bitmap, filter: PageFilter): FloatArray? {

@@ -28,7 +28,6 @@ internal class DocumentStore(directory: File) {
         val entries = JSONArray(bytes.toString(Charsets.UTF_8))
         return List(entries.length()) { position ->
             val entry = entries.getJSONObject(position)
-            val bounds = entry.getJSONArray("crop")
             val sourceName = entry.getString("source")
             require(UUID.fromString(sourceName).toString() == sourceName)
             Page(
@@ -36,13 +35,9 @@ internal class DocumentStore(directory: File) {
                 pdfIndex = if (entry.isNull("pdf")) null else entry.getInt("pdf"),
                 id = entry.getString("id"),
                 turns = entry.getInt("turns"),
-                crop = Crop(
-                    bounds.getDouble(0).toFloat(),
-                    bounds.getDouble(1).toFloat(),
-                    bounds.getDouble(2).toFloat(),
-                    bounds.getDouble(3).toFloat(),
-                ),
+                crop = entry.getJSONArray("crop").toCrop(),
                 filter = PageFilter.valueOf(entry.getString("filter")),
+                region = entry.optJSONArray("region")?.toCrop() ?: Crop.Full,
             )
         }
     }
@@ -56,7 +51,8 @@ internal class DocumentStore(directory: File) {
                 put("id", page.id)
                 put("turns", page.turns)
                 put("filter", page.filter.name)
-                put("crop", JSONArray(listOf(page.crop.left, page.crop.top, page.crop.right, page.crop.bottom)))
+                put("crop", page.crop.toJson())
+                if (page.region != Crop.Full) put("region", page.region.toJson())
             })
         }
         val output = index.startWrite()
@@ -71,11 +67,11 @@ internal class DocumentStore(directory: File) {
         sources.listFiles()?.filter { it.name !in retain }?.forEach(File::delete)
     }
 
-    fun capture(file: File): Page {
+    fun capture(file: File, book: Boolean): List<Page> {
         val original = newSource()
         try {
             file.copyTo(original)
-            return Page(original.name)
+            return capturedPages(original.name, book)
         } catch (error: Exception) {
             original.delete()
             throw error
@@ -109,6 +105,12 @@ internal class DocumentStore(directory: File) {
     }
 
     private fun newSource() = File(sources, UUID.randomUUID().toString())
+
+    private fun JSONArray.toCrop() = Crop(
+        getDouble(0).toFloat(), getDouble(1).toFloat(), getDouble(2).toFloat(), getDouble(3).toFloat(),
+    )
+
+    private fun Crop.toJson() = JSONArray(listOf(left, top, right, bottom))
 
     private fun hasPdfHeader(file: File): Boolean {
         val header = ByteArray(1024)
