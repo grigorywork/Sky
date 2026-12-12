@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import java.io.File
@@ -214,9 +215,7 @@ private class CameraSession(
             try {
                 texture.setDefaultBufferSize(lens.preview.width, lens.preview.height)
                 previewSurface = Surface(texture)
-                imageReader = ImageReader.newInstance(lens.jpeg.width, lens.jpeg.height, ImageFormat.JPEG, 2).apply {
-                    setOnImageAvailableListener(::takeImage, handler)
-                }
+                imageReader = jpegReader(lens.jpeg)
                 opening = true
                 context.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
             } catch (_: Exception) {
@@ -225,6 +224,11 @@ private class CameraSession(
             }
         }
     }
+
+    private fun jpegReader(size: Size): ImageReader =
+        ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2).apply {
+            setOnImageAvailableListener(::takeImage, handler)
+        }
 
     private val stateCallback = object : CameraDevice.StateCallback() {
         override fun onOpened(camera: CameraDevice) {
@@ -255,11 +259,12 @@ private class CameraSession(
     }
 
     @Suppress("DEPRECATION")
-    private fun configure(camera: CameraDevice) {
-        val outputs = listOf(requireNotNull(previewSurface), requireNotNull(imageReader).surface)
+    private fun configure(camera: CameraDevice, canRetry: Boolean = true) {
+        val reader = requireNotNull(imageReader)
+        val outputs = listOf(requireNotNull(previewSurface), reader.surface)
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(configured: CameraCaptureSession) {
-                if (closed.get()) {
+                if (closed.get() || imageReader !== reader) {
                     configured.close()
                     return
                 }
@@ -274,7 +279,7 @@ private class CameraSession(
 
             override fun onConfigureFailed(configured: CameraCaptureSession) {
                 configured.close()
-                fail("Объектив недоступен")
+                if (imageReader === reader) retryConfiguration(camera, canRetry)
             }
         }
         try {
@@ -289,9 +294,29 @@ private class CameraSession(
             } else {
                 camera.createCaptureSession(outputs, callback, handler)
             }
+        } catch (_: IllegalArgumentException) {
+            retryConfiguration(camera, canRetry)
         } catch (_: Exception) {
             fail("Объектив недоступен")
         }
+    }
+
+    private fun retryConfiguration(camera: CameraDevice, canRetry: Boolean) {
+        if (closed.get()) return
+        val smaller = lens.smallerJpeg
+        if (!canRetry || smaller == null) {
+            fail("Объектив недоступен")
+            return
+        }
+        val replacement = try {
+            jpegReader(smaller)
+        } catch (_: Exception) {
+            fail("Объектив недоступен")
+            return
+        }
+        imageReader?.close()
+        imageReader = replacement
+        configure(camera, canRetry = false)
     }
 
     private fun repeatPreview(camera: CameraDevice, active: CameraCaptureSession) {
@@ -355,6 +380,7 @@ private class CameraSession(
     }
 
     private fun takeImage(reader: ImageReader) {
+        if (closed.get() || reader !== imageReader) return
         try {
             val image = reader.acquireNextImage() ?: return
             image.use {

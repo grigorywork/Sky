@@ -29,6 +29,7 @@ internal data class Lens(
     val focusDiopters: Float?,
     val preview: Size,
     val jpeg: Size,
+    val smallerJpeg: Size?,
     val autofocus: Boolean,
     val flash: Boolean,
     val title: String = "",
@@ -41,7 +42,10 @@ internal fun Context.hasCameraPermission(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
 internal fun List<Lens>.preferredLens(id: String?): Lens? =
-    firstOrNull { it.id == id } ?: firstOrNull { !it.isFront } ?: firstOrNull()
+    firstOrNull { it.id == id }
+        ?: firstOrNull { it.facing == CameraCharacteristics.LENS_FACING_BACK && it.physicalId == null }
+        ?: firstOrNull { !it.isFront }
+        ?: firstOrNull()
 
 @Composable
 internal fun availableCameraLenses(allowed: Boolean): State<List<Lens>?> {
@@ -64,6 +68,8 @@ internal object CameraCatalog {
                 val ids = try {
                     manager.getCameraCharacteristics(parent.cameraId).physicalCameraIds
                 } catch (_: CameraAccessException) {
+                    emptySet()
+                } catch (_: IllegalArgumentException) {
                     emptySet()
                 }
                 ids.sorted().filterNot(topLevel::contains).mapNotNull { physicalId ->
@@ -117,6 +123,8 @@ internal object CameraCatalog {
         val photos = formats.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
         val jpeg = photos.filter { it.pixels <= 12_500_000 }.maxByOrNull { it.pixels }
             ?: photos.minByOrNull { it.pixels } ?: return null
+        val smallerJpeg = photos.filter { it.pixels < jpeg.pixels && it.pixels <= 4_500_000 }
+            .minWithOrNull(compareBy<Size> { abs(it.aspect - jpeg.aspect) > .03f }.thenByDescending { it.pixels })
         val previews = formats.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
         val preview = previews.filter { it.pixels <= 1920 * 1080 }
             .minWithOrNull(compareBy<Size> { abs(it.aspect - jpeg.aspect) }.thenByDescending { it.pixels })
@@ -129,7 +137,7 @@ internal object CameraCatalog {
             characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
             if (sensor != null && sensor > 0f && focal != null) focal * 36f / sensor else null,
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
-            preview, jpeg,
+            preview, jpeg, smallerJpeg,
             characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,
             characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
