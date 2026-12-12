@@ -63,11 +63,14 @@ internal fun SettingsScreen(
     onMessage: (String) -> Unit,
     canClearCache: Boolean,
     onClearCache: () -> Unit,
+    onToggleGallery: () -> Unit,
+    onToggleOcr: () -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf("Камера") }
     var about by rememberSaveable { mutableStateOf(false) }
     var themes by remember { mutableStateOf(false) }
     var paperMenu by remember { mutableStateOf(false) }
+    var nameMenu by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -107,6 +110,20 @@ internal fun SettingsScreen(
             Setting("Качество", onClick = preferences::toggleQuality) {
                 Text(if (preferences.quality) "Высокое" else "Обычное")
             }
+            Box {
+                Setting("Имя файла", onClick = { nameMenu = true }) { Text(preferences.fileNameTemplate.title) }
+                DropdownMenu(expanded = nameMenu, onDismissRequest = { nameMenu = false }) {
+                    PdfNameTemplate.entries.forEach { template ->
+                        DropdownMenuItem(text = { Text(template.title) }, onClick = {
+                            preferences.chooseFileName(template)
+                            nameMenu = false
+                        })
+                    }
+                }
+            }
+            Setting("Поиск по тексту", enabled = canClearCache, onClick = onToggleOcr) {
+                Switch(checked = preferences.searchablePdf, onCheckedChange = null)
+            }
         }
         SettingsGroup("Внешний вид", open, { open = it }) {
             Box {
@@ -123,6 +140,9 @@ internal fun SettingsScreen(
             LauncherIconSetting(onMessage)
         }
         SettingsGroup("Хранилище", open, { open = it }) {
+            Setting("Фото в галерею", enabled = canClearCache, onClick = onToggleGallery) {
+                Switch(checked = preferences.galleryCopies, onCheckedChange = null)
+            }
             Setting("Очистить кэш", enabled = canClearCache, onClick = onClearCache) {}
         }
         TextButton(onClick = { about = true }, modifier = Modifier.heightIn(min = 48.dp)) {

@@ -13,11 +13,14 @@ import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDate
 
-internal enum class SkyScreen { CAMERA, EDITOR, CROP, CLEANUP, SETTINGS }
+internal enum class SkyScreen { CAMERA, EDITOR, CROP, CLEANUP, MARKUP, SETTINGS }
 internal enum class Appearance(val title: String) {
     SYSTEM("Системная"), LIGHT("Светлая"), DARK("Тёмная"), SKY_BLUE("Голубая"),
 }
@@ -46,9 +49,17 @@ internal class SkyPreferences(application: Application) {
         private set
     var paperSize by mutableStateOf(PaperSize.stored(saved.getString("paperSize", null)) ?: PaperSize.A4)
         private set
+    var fileNameTemplate by mutableStateOf(
+        PdfNameTemplate.entries.firstOrNull { it.name == saved.getString("pdfNameTemplate", null) } ?: PdfNameTemplate.SKY,
+    )
+        private set
+    var galleryCopies by mutableStateOf(saved.getBoolean("galleryCopies", false))
+        private set
+    var searchablePdf by mutableStateOf(saved.getBoolean("searchablePdf", false))
+        private set
 
     val edge get() = if (quality) 2200 else 1500
-    val exportOptions get() = ExportOptions(edge, paperSize)
+    val exportOptions get() = ExportOptions(edge, paperSize, searchablePdf)
 
     fun toggleGuides() {
         guides = !guides
@@ -89,6 +100,31 @@ internal class SkyPreferences(application: Application) {
         paperSize = value
         saved.edit().putString("paperSize", value.name).apply()
     }
+
+    fun chooseFileName(value: PdfNameTemplate) {
+        fileNameTemplate = value
+        saved.edit().putString("pdfNameTemplate", value.name).apply()
+    }
+
+    fun nextFileStem(): String {
+        val today = LocalDate.now()
+        val day = today.toString()
+        val serial = if (saved.getString("filenameDate", null) == day) saved.getInt("filenameSerial", 1) else 1
+        if (fileNameTemplate == PdfNameTemplate.NUMBERED) {
+            saved.edit().putString("filenameDate", day).putInt("filenameSerial", serial + 1).apply()
+        }
+        return fileNameTemplate.stem(today, serial)
+    }
+
+    fun keepGalleryCopies(value: Boolean) {
+        galleryCopies = value
+        saved.edit().putBoolean("galleryCopies", value).apply()
+    }
+
+    fun searchPdfText(value: Boolean) {
+        searchablePdf = value
+        saved.edit().putBoolean("searchablePdf", value).apply()
+    }
 }
 
 internal data class ImportRequest(val uris: List<Uri>, val append: Boolean)
@@ -97,7 +133,8 @@ internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
 internal class SkyViewModel(private val application: Application) : AndroidViewModel(application) {
     private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
-    private val exporter = DocumentExporter(store, application.cacheDir)
+    private val ocr = OfflineOcr(application)
+    private val exporter = DocumentExporter(store, application.cacheDir, ocr)
     val preferences = SkyPreferences(application)
     val cloud = CloudUpload(viewModelScope)
 
@@ -225,6 +262,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         val card = !replace && mode == CaptureMode.CARD
         val returnToEditor = replace || card && cardBackSide
         val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
+        val gallery = preferences.galleryCopies
         replacement = null
         task("Фото не сохранилось") {
             val (next, first) = withContext(Dispatchers.IO) {
@@ -248,6 +286,12 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             }
             pages = next
             selection = if (replace) replaceId else first.id
+            if (gallery) {
+                val copied = withContext(Dispatchers.IO) {
+                    runCatching { GalleryCopy.save(application, store.source(first)) }.isSuccess
+                }
+                if (!copied) message = "Копия в галерее не сохранилась"
+            }
             if (screen == SkyScreen.CAMERA) {
                 if (card) cardBackSide = !cardBackSide
                 captureReview = CaptureReview(first.copy(region = Crop.Full, perspective = null), returnToEditor)
@@ -267,6 +311,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     fun paperSize(size: PaperSize?) = edit { it.copy(paperSize = size) }
     fun tones(tones: ToneAdjustments) = edit { it.copy(tones = tones) }
     fun clean(spots: List<PageSpot>) = edit { it.copy(spots = spots) }
+    fun annotate(marks: List<PageMark>) = edit { it.copy(marks = marks) }
 
     fun applyFilterToAll() {
         val selected = current ?: return
@@ -372,7 +417,8 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
         val options = preferences.exportOptions
-        cloud.open(service) { exporter.upload(selected, options) }
+        val name = preferences.nextFileStem().takeUnless { preferences.fileNameTemplate == PdfNameTemplate.SKY }
+        cloud.open(service, name) { exporter.upload(selected, options) }
     }
 
     fun clearCache() {
@@ -380,6 +426,21 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         task("Не удалось очистить кэш") {
             val removed = withContext(Dispatchers.IO) { exporter.clearCache() }
             message = if (removed) "Кэш очищен" else "Кэш пуст"
+        }
+    }
+
+    fun toggleOcr() {
+        if (!canEdit()) return
+        if (preferences.searchablePdf) {
+            preferences.searchPdfText(false)
+            return
+        }
+        task("Модели поиска не загрузились") {
+            withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                ocr.prepare(context::ensureActive)
+            }
+            preferences.searchPdfText(true)
         }
     }
 
@@ -412,7 +473,10 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
                 throw error
             } catch (error: Exception) {
                 onError()
-                message = if (error is ImportError) error.message else errorText
+                message = when (error) {
+                    is ImportError, is OcrError -> error.message
+                    else -> errorText
+                }
                 android.util.Log.w("Sky", errorText, error)
             } finally {
                 busy = false

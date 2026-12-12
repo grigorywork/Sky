@@ -76,7 +76,7 @@ internal fun AdjustmentsDialog(file: File, page: Page, onDismiss: () -> Unit, on
 @Composable
 internal fun SpotEditor(file: File, page: Page, onDismiss: () -> Unit, onDone: (List<PageSpot>) -> Unit) {
     var spots by remember(page.id) { mutableStateOf(page.spots) }
-    val bitmap by pageBitmap(file, page.copy(spots = emptyList()), 1100)
+    val bitmap by pageBitmap(file, page.copy(spots = emptyList(), marks = emptyList()), 1100)
     val image = bitmap?.getOrNull()
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp),

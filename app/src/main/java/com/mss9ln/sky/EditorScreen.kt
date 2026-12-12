@@ -88,7 +88,8 @@ private val PreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
 @Composable
 internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> =
     produceState<Result<Bitmap>?>(
-        null, file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, page.spots, page.bookCurve, edge,
+        null, file, page.pdfIndex, page.turns, page.crop, page.region,
+        page.perspective, page.spots, page.bookCurve, page.marks, edge,
     ) {
         value = null
         value = withContext(PreviewDispatcher) {
@@ -217,6 +218,10 @@ internal fun EditorScreen(
                                 text = { Text("Очистить пятна") },
                                 onClick = { action { model.show(SkyScreen.CLEANUP) } },
                             )
+                            DropdownMenuItem(
+                                text = { Text("Пометки") },
+                                onClick = { action { model.show(SkyScreen.MARKUP) } },
+                            )
                             if (page.region != Crop.Full) {
                                 DropdownMenuItem(
                                     text = { Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление") },
@@ -251,7 +256,9 @@ internal fun EditorScreen(
                             CloudService.entries.forEach { service ->
                                 DropdownMenuItem(text = { Text(service.title) }, onClick = { item { onCloud(service) } })
                             }
-                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item { shareName = "Sky" } })
+                            DropdownMenuItem(
+                                text = { Text("Поделиться") }, onClick = { item { shareName = model.preferences.nextFileStem() } },
+                            )
                         }
                     }
                 }

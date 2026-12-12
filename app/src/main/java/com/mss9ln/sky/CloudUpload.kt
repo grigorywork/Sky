@@ -42,11 +42,11 @@ internal class CloudUpload(private val scope: CoroutineScope) {
     private var prepare: (() -> File)? = null
     private var document: CloudDocument? = null
 
-    fun open(service: CloudService, prepare: () -> File) {
+    fun open(service: CloudService, filename: String?, prepare: () -> File) {
         if (panel != null) return
         this.prepare = prepare
         val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-        panel = CloudPanel(service, filename = "Sky-" + date + "-" + UUID.randomUUID().toString().take(6))
+        panel = CloudPanel(service, filename = filename ?: "Sky-" + date + "-" + UUID.randomUUID().toString().take(6))
     }
 
     fun close() {

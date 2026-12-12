@@ -57,6 +57,16 @@ internal class DocumentStore(directory: File) {
                 bookCurve = entry.optJSONArray("bookCurve")?.let { items ->
                     BookCurve(List(items.length()) { i -> items.getDouble(i).toFloat() })
                 },
+                marks = entry.optJSONArray("marks")?.let { items ->
+                    List(items.length()) { i ->
+                        val mark = items.getJSONArray(i)
+                        PageMark(
+                            MarkTool.valueOf(mark.getString(0)),
+                            PageCorner(mark.getDouble(1).toFloat(), mark.getDouble(2).toFloat()),
+                            PageCorner(mark.getDouble(3).toFloat(), mark.getDouble(4).toFloat()),
+                        )
+                    }
+                }.orEmpty(),
             )
         }
     }
@@ -93,6 +103,14 @@ internal class DocumentStore(directory: File) {
                     })
                 }
                 page.bookCurve?.let { curve -> put("bookCurve", JSONArray(curve.offsets)) }
+                if (page.marks.isNotEmpty()) {
+                    put("marks", JSONArray().apply {
+                        page.marks.forEach { mark ->
+                            put(JSONArray().put(mark.tool.name).put(mark.start.x.toDouble()).put(mark.start.y.toDouble())
+                                .put(mark.end.x.toDouble()).put(mark.end.y.toDouble()))
+                        }
+                    })
+                }
             })
         }
         val output = index.startWrite()

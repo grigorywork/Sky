@@ -1,6 +1,9 @@
 package com.mss9ln.sky
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -40,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1765AE),
@@ -102,6 +106,19 @@ internal fun SkyApp(model: SkyViewModel) {
     val appendFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         model.queueImport(it, append = true)
     }
+    val galleryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        model.preferences.keepGalleryCopies(granted)
+        if (!granted) model.showMessage("Галерея недоступна")
+    }
+    val toggleGallery: () -> Unit = {
+        if (!model.preferences.galleryCopies && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            galleryPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            model.preferences.keepGalleryCopies(!model.preferences.galleryCopies)
+        }
+    }
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.PDF.mime)) {
         model.finishExport(it)
     }
@@ -116,7 +133,7 @@ internal fun SkyApp(model: SkyViewModel) {
     }
 
     val exportPdf = {
-        if (model.stageExport(ExportFormat.PDF, all = true)) savePdf.launch("Sky.pdf")
+        if (model.stageExport(ExportFormat.PDF, all = true)) savePdf.launch(model.preferences.nextFileStem() + ".pdf")
     }
     val exportImages: (ExportFormat, Boolean) -> Unit = { format, all ->
         if (model.stageExport(format, all)) {
@@ -132,7 +149,7 @@ internal fun SkyApp(model: SkyViewModel) {
         when (model.screen) {
             SkyScreen.CAMERA -> if (lensSheet) lensSheet = false else model.backFromCamera()
             SkyScreen.EDITOR -> model.show(SkyScreen.CAMERA)
-            SkyScreen.CROP, SkyScreen.CLEANUP -> model.show(SkyScreen.EDITOR)
+            SkyScreen.CROP, SkyScreen.CLEANUP, SkyScreen.MARKUP -> model.show(SkyScreen.EDITOR)
             SkyScreen.SETTINGS -> model.show(model.settingsBack)
         }
     }
@@ -185,6 +202,7 @@ internal fun SkyApp(model: SkyViewModel) {
                             onAppend = { appendFiles.launch(arrayOf("image/*", "application/pdf")) },
                             onPdf = exportPdf,
                             onImages = exportImages,
+                            onToggleGallery = toggleGallery,
                         )
                     }
                 }
@@ -231,6 +249,7 @@ private fun SkyDestination(
     onAppend: () -> Unit,
     onPdf: () -> Unit,
     onImages: (ExportFormat, Boolean) -> Unit,
+    onToggleGallery: () -> Unit,
 ) {
     val context = LocalContext.current
     when (destination) {
@@ -272,6 +291,17 @@ private fun SkyDestination(
                 },
             )
         }
+        SkyScreen.MARKUP -> model.current?.let { page ->
+            MarkupEditor(
+                file = model.source(page),
+                page = page,
+                onDismiss = { model.show(SkyScreen.EDITOR) },
+                onDone = { marks ->
+                    model.annotate(marks)
+                    model.show(SkyScreen.EDITOR)
+                },
+            )
+        }
         SkyScreen.SETTINGS -> SettingsScreen(
             preferences = model.preferences,
             lensName = model.preferences.lens?.let { key ->
@@ -282,6 +312,8 @@ private fun SkyDestination(
             onMessage = model::showMessage,
             canClearCache = !model.busy,
             onClearCache = model::clearCache,
+            onToggleGallery = onToggleGallery,
+            onToggleOcr = model::toggleOcr,
         )
     }
 }

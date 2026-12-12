@@ -55,6 +55,7 @@ internal data class Page(
     val tones: ToneAdjustments = ToneAdjustments.Neutral,
     val spots: List<PageSpot> = emptyList(),
     val bookCurve: BookCurve? = null,
+    val marks: List<PageMark> = emptyList(),
 ) {
     val preservesPdf get() = pdfIndex != null && region == Crop.Full && crop == Crop.Full &&
         perspective == null && filter == PageFilter.ORIGINAL &&
@@ -65,6 +66,7 @@ internal data class Page(
         crop = crop.rotateClockwise(),
         perspective = perspective?.rotate(),
         spots = spots.map(PageSpot::rotate),
+        marks = marks.map(PageMark::rotate),
     )
 }
 

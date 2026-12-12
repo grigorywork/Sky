@@ -56,6 +56,7 @@ internal object PageImages {
                     bitmap = bitmap.replaceWith(result)
                 }
             }
+            if (page.marks.isNotEmpty()) bitmap = bitmap.markup(page)
             return bitmap
         } catch (error: Exception) {
             bitmap.recycle()
@@ -64,7 +65,9 @@ internal object PageImages {
     }
 
     fun edges(file: File, page: Page): PageQuad? {
-        val preview = render(file, page.copy(crop = Crop.Full, perspective = null, spots = emptyList()), 224)
+        val preview = render(
+            file, page.copy(crop = Crop.Full, perspective = null, spots = emptyList(), marks = emptyList()), 224,
+        )
         return try {
             DocumentEdges.find(sampleLight(preview, preview.width, preview.height), preview.width, preview.height)
         } finally {
@@ -74,7 +77,9 @@ internal object PageImages {
 
     fun bookCurve(file: File, page: Page): BookCurve? {
         val preview = render(
-            file, page.copy(turns = 0, crop = Crop.Full, perspective = null, spots = emptyList(), bookCurve = null), 240,
+            file, page.copy(
+                turns = 0, crop = Crop.Full, perspective = null, spots = emptyList(), bookCurve = null, marks = emptyList(),
+            ), 240,
         )
         return try {
             BookCurvature.measure(frameLight(preview), preview.width, preview.height, page.region.left == 0f)
@@ -119,6 +124,13 @@ internal object PageImages {
                 (spot.x + spot.rx) * width, (spot.y + spot.ry) * height, brush,
             )
         }
+        return replaceWith(result)
+    }
+
+    private fun Bitmap.markup(page: Page): Bitmap {
+        val result = if (isMutable) this else copy(Bitmap.Config.ARGB_8888, true)
+            ?: throw IOException("Страница не открылась")
+        drawPageMarks(Canvas(result), page.marks, page.crop, result.width.toFloat(), result.height.toFloat())
         return replaceWith(result)
     }
 
