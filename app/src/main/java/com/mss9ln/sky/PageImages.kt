@@ -2,12 +2,15 @@ package com.mss9ln.sky
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -38,14 +41,23 @@ internal object PageImages {
     ): Bitmap {
         checkpoint()
         val rotateWithExif = page.pdfIndex == null && page.region == Crop.Full && page.bookCurve == null
-        var bitmap = page.pdfIndex?.let { index ->
+        val sourceCrop = when {
+            page.pdfIndex != null || edge < HIGH_EXPORT_EDGE -> Crop.Full
+            page.region != Crop.Full -> page.region
+            rotateWithExif && page.perspective == null && page.spots.isEmpty() -> page.crop
+            else -> Crop.Full
+        }
+        val croppedPhoto = if (sourceCrop == Crop.Full) null else {
+            readJpegRegion(file, sourceCrop, edge, if (rotateWithExif) page.turns else 0)
+        }
+        var bitmap = croppedPhoto ?: page.pdfIndex?.let { index ->
             val descriptor = if (pdfCache == null) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             else PdfPreviews.open(file, pdfCache, checkpoint)
             renderPdf(descriptor, index, edge)
         } ?: readPhoto(file, edge, if (rotateWithExif) page.turns else 0)
         try {
             checkpoint()
-            bitmap = bitmap.cropTo(page.region)
+            if (croppedPhoto == null) bitmap = bitmap.cropTo(page.region)
             page.bookCurve?.let { bitmap = bitmap.flattenBook(it) }
             if (page.turns != 0 && !rotateWithExif) {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
@@ -53,7 +65,7 @@ internal object PageImages {
             }
             page.perspective?.let { bitmap = bitmap.warp(it) }
             if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots)
-            bitmap = bitmap.cropTo(page.crop)
+            if (croppedPhoto == null || page.region != Crop.Full) bitmap = bitmap.cropTo(page.crop)
             if (applyFilter) {
                 val grayscale = page.filter == PageFilter.MONO
                 if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground, checkpoint))
@@ -184,11 +196,14 @@ internal object PageImages {
 
     private fun Bitmap.cropTo(region: Crop): Bitmap {
         if (region == Crop.Full) return this
-        val x = (region.left * width).roundToInt().coerceIn(0, width - 1)
-        val y = (region.top * height).roundToInt().coerceIn(0, height - 1)
-        val right = (region.right * width).roundToInt().coerceIn(x + 1, width)
-        val bottom = (region.bottom * height).roundToInt().coerceIn(y + 1, height)
-        return replaceWith(Bitmap.createBitmap(this, x, y, right - x, bottom - y))
+        val area = region.pixelBounds(width, height)
+        return replaceWith(Bitmap.createBitmap(this, area.left, area.top, area.width(), area.height()))
+    }
+
+    private fun Crop.pixelBounds(width: Int, height: Int): Rect {
+        val x = (left * width).roundToInt().coerceIn(0, width - 1)
+        val y = (top * height).roundToInt().coerceIn(0, height - 1)
+        return Rect(x, y, (right * width).roundToInt().coerceIn(x + 1, width), (bottom * height).roundToInt().coerceIn(y + 1, height))
     }
 
     fun filterMatrix(bitmap: Bitmap, filter: PageFilter, tones: ToneAdjustments): FloatArray? {
@@ -259,7 +274,6 @@ internal object PageImages {
     private fun readPhoto(file: File, edge: Int, turns: Int): Bitmap {
         val options = bounds(file)
         options.inJustDecodeBounds = false
-        options.inSampleSize = 1
         val longest = max(options.outWidth, options.outHeight)
         val pixels = options.outWidth.toLong() * options.outHeight
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && edge >= HIGH_EXPORT_EDGE &&
@@ -267,11 +281,7 @@ internal object PageImages {
         ) {
             decodeLargeJpeg(file, turns)?.let { return it }
         }
-        while (longest / options.inSampleSize >= 2L * edge ||
-            pixels / options.inSampleSize / options.inSampleSize > MAX_DECODE_PIXELS
-        ) {
-            options.inSampleSize *= 2
-        }
+        options.inSampleSize = photoSample(longest, pixels, edge)
         val sampledLongest = ((longest.toLong() + options.inSampleSize - 1) / options.inSampleSize).toInt()
         if (sampledLongest > edge) {
             // Request the final raster size in the decoder instead of decoding an oversized bitmap first.
@@ -279,15 +289,62 @@ internal object PageImages {
             options.inTargetDensity = edge
             options.inScaled = true
         }
-        var bitmap = BitmapFactory.decodeFile(file.path, options) ?: throw IOException("Фото не открывается")
-        bitmap.density = Bitmap.DENSITY_NONE
-        val scale = edge.toFloat() / max(bitmap.width, bitmap.height)
-        if (scale < 1f) {
-            bitmap = bitmap.replaceWith(Bitmap.createScaledBitmap(
-                bitmap, max(1, (bitmap.width * scale).roundToInt()), max(1, (bitmap.height * scale).roundToInt()), true,
-            ))
-        }
+        val bitmap = BitmapFactory.decodeFile(file.path, options) ?: throw IOException("Фото не открывается")
+        return bitmap.fitPhoto(edge).transformPhoto(photoTransform(file, turns))
+    }
 
+    @Suppress("DEPRECATION")
+    private fun readJpegRegion(file: File, crop: Crop, edge: Int, turns: Int): Bitmap? {
+        val original = bounds(file)
+        val (width, height) = original.outWidth to original.outHeight
+        if (minOf(width, height) <= 0 || max(width, height) <= edge || original.outMimeType != "image/jpeg") return null
+        val transform = photoTransform(file, turns)
+        val frame = RectF(0f, 0f, width.toFloat(), height.toFloat()).apply { transform.mapRect(this) }
+        // The editor stores the crop in upright coordinates. Decode that area in the JPEG's coordinates.
+        val upright = RectF(crop.pixelBounds(frame.width().roundToInt(), frame.height().roundToInt()))
+        upright.offset(frame.left, frame.top)
+        val reverse = Matrix()
+        if (!transform.invert(reverse)) return null
+        reverse.mapRect(upright)
+        val area = Rect().apply { upright.round(this) }
+        if (!area.intersect(0, 0, width, height)) return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = photoSample(max(area.width(), area.height()), area.width().toLong() * area.height(), edge)
+        }
+        val bitmap = try {
+            val decoder = BitmapRegionDecoder.newInstance(file.path, false) ?: return null
+            try {
+                decoder.decodeRegion(area, options)
+            } finally {
+                decoder.recycle()
+            }
+        } catch (_: IOException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        } ?: return null
+        return bitmap.fitPhoto(edge).transformPhoto(transform)
+    }
+
+    private fun photoSample(longest: Int, pixels: Long, edge: Int): Int {
+        var sample = 1
+        while (longest / sample >= 2L * edge || pixels / sample / sample > MAX_DECODE_PIXELS) sample *= 2
+        return sample
+    }
+
+    private fun Bitmap.fitPhoto(edge: Int): Bitmap {
+        density = Bitmap.DENSITY_NONE
+        val scale = edge.toFloat() / max(width, height)
+        if (scale >= 1f) return this
+        return replaceWith(Bitmap.createScaledBitmap(
+            this, max(1, (width * scale).roundToInt()), max(1, (height * scale).roundToInt()), true,
+        ))
+    }
+
+    private fun Bitmap.transformPhoto(transform: Matrix): Bitmap =
+        if (transform.isIdentity) this else replaceWith(Bitmap.createBitmap(this, 0, 0, width, height, transform, true))
+
+    private fun photoTransform(file: File, turns: Int): Matrix {
         val orientation = try {
             ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         } catch (_: IOException) {
@@ -310,10 +367,7 @@ internal object PageImages {
             ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(-90f)
         }
         if (turns != 0) transform.postRotate(turns * 90f)
-        if (!transform.isIdentity) {
-            bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true))
-        }
-        return bitmap
+        return transform
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
@@ -334,7 +388,7 @@ internal object PageImages {
         bitmap.density = Bitmap.DENSITY_NONE
         if (turns == 0) return bitmap
         val rotation = Matrix().apply { setRotate(turns * 90f) }
-        return bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
+        return bitmap.transformPhoto(rotation)
     }
 
     private fun renderPdf(descriptor: ParcelFileDescriptor, index: Int, edge: Int): Bitmap {
