@@ -53,7 +53,7 @@ internal class SkyPreferences(application: Application) {
         PdfNameTemplate.entries.firstOrNull { it.name == saved.getString("pdfNameTemplate", null) } ?: PdfNameTemplate.SKY,
     )
         private set
-    var galleryCopies by mutableStateOf(saved.getBoolean("galleryCopies", false))
+    var galleryCopies by mutableStateOf(saved.getBoolean("galleryCopies", false) && GalleryCopy.canSave(application))
         private set
     var searchablePdf by mutableStateOf(saved.getBoolean("searchablePdf", false))
         private set

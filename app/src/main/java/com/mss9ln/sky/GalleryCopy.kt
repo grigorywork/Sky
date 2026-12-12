@@ -1,11 +1,14 @@
 package com.mss9ln.sky
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
@@ -13,6 +16,11 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 internal object GalleryCopy {
+    val legacyPermissions = arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+
+    fun canSave(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+        legacyPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+
     fun save(context: Context, source: File) {
         val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         val name = "Sky-$date-" + UUID.randomUUID().toString().take(8) + ".jpg"

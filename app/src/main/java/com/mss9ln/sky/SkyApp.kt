@@ -1,9 +1,6 @@
 package com.mss9ln.sky
 
-import android.Manifest
 import android.content.ActivityNotFoundException
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -43,7 +40,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1765AE),
@@ -106,15 +102,14 @@ internal fun SkyApp(model: SkyViewModel) {
     val appendFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         model.queueImport(it, append = true)
     }
-    val galleryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val galleryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val granted = GalleryCopy.canSave(context)
         model.preferences.keepGalleryCopies(granted)
         if (!granted) model.showMessage("Галерея недоступна")
     }
     val toggleGallery: () -> Unit = {
-        if (!model.preferences.galleryCopies && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            galleryPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (!model.preferences.galleryCopies && !GalleryCopy.canSave(context)) {
+            galleryPermission.launch(GalleryCopy.legacyPermissions)
         } else {
             model.preferences.keepGalleryCopies(!model.preferences.galleryCopies)
         }
