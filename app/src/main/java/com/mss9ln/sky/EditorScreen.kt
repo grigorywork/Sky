@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,17 +62,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CancellationException
@@ -103,6 +111,7 @@ internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>
         }
     }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditorScreen(
     model: SkyViewModel,
@@ -115,8 +124,8 @@ internal fun EditorScreen(
 ) {
     var menu by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
-    var imagesOpen by remember { mutableStateOf(false) }
-    var paperMenu by remember { mutableStateOf(false) }
+    var imagesOpen by rememberSaveable { mutableStateOf(false) }
+    var paperMenu by rememberSaveable { mutableStateOf(false) }
     var shareName by rememberSaveable { mutableStateOf<String?>(null) }
     var adjustMenu by remember { mutableStateOf(false) }
     var tonesOpen by remember { mutableStateOf(false) }
@@ -125,10 +134,16 @@ internal fun EditorScreen(
     val enabled = !model.busy && model.pendingExport == null
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val compact = maxHeight < 460.dp
+        val fontScale = LocalDensity.current.fontScale
+        val condensed = maxWidth < 320.dp || fontScale > 1.35f
+        val compact = maxHeight < 460.dp || (condensed && maxHeight < 600.dp)
+        val filterColumns = when {
+            maxWidth < 236.dp && fontScale > 1.6f -> 1
+            condensed -> 2
+            else -> 4
+        }
         Column(
-            (if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxSize())
-                .fillMaxWidth().padding(8.dp),
+            Modifier.fillMaxSize().padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
@@ -139,11 +154,14 @@ internal fun EditorScreen(
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
                 if (model.pages.size > 1) {
                     val position = model.pages.indexOfFirst { it.id == model.selection } + 1
-                    TextButton(onClick = { navigatorOpen = true }, enabled = enabled) {
+                    TextButton(onClick = { navigatorOpen = true }, enabled = enabled, modifier = Modifier.weight(1f, fill = false)) {
                         Text("$position / ${model.pages.size}", style = MaterialTheme.typography.titleMedium)
                     }
                 } else {
-                    Text("Страницы", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Страницы", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (page == null) {
                     Spacer(Modifier.size(48.dp))
@@ -174,77 +192,91 @@ internal fun EditorScreen(
                 }
             } else {
                 Column(
-                    (if (compact) Modifier else Modifier.weight(1f)).fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    Modifier.weight(1f).fillMaxWidth()
+                        .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilledTonalButton(
-                        onClick = { paperMenu = true },
-                        enabled = enabled,
-                        modifier = Modifier.align(Alignment.End).padding(end = 4.dp)
-                            .heightIn(min = 48.dp).semantics { contentDescription = "Формат страницы" },
+                    Column(
+                        (if (compact) Modifier else Modifier.weight(1f)).fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                     ) {
-                        Text(page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла")
-                    }
-                    PreviewImage(
-                        model.source(page), page, 960,
-                        (if (compact) Modifier.height(164.dp) else Modifier.weight(1f)).fillMaxWidth().padding(8.dp),
-                    )
-                    if (page.pdfIndex != null && !page.preservesPdf) {
-                        Text(
-                            "PDF → изображение",
-                            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp).clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surface).padding(5.dp),
-                            style = MaterialTheme.typography.labelSmall,
+                        FilledTonalButton(
+                            onClick = { paperMenu = true },
+                            enabled = enabled,
+                            modifier = Modifier.align(Alignment.End).padding(end = 4.dp)
+                                .heightIn(min = 48.dp).semantics { contentDescription = "Формат страницы" },
+                        ) {
+                            Text(page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла")
+                        }
+                        PreviewImage(
+                            model.source(page), page, 960,
+                            (if (compact) Modifier.height(164.dp) else Modifier.weight(1f)).fillMaxWidth().padding(8.dp),
                         )
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                    SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, model::rotate)
-                    SkyAction(Icons.Filled.Edit, "Обрезать", enabled) { model.show(SkyScreen.CROP) }
-                    Box {
-                        SkyAction(painterResource(R.drawable.ic_page_adjust), "Обработка", enabled) { adjustMenu = true }
-                        DropdownMenu(expanded = adjustMenu, onDismissRequest = { adjustMenu = false }) {
-                            fun action(run: () -> Unit) {
-                                adjustMenu = false
-                                run()
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Яркость и контраст") }, onClick = { action { tonesOpen = true } },
+                        if (page.pdfIndex != null && !page.preservesPdf) {
+                            Text(
+                                "PDF → изображение",
+                                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surface).padding(5.dp),
+                                style = MaterialTheme.typography.labelSmall,
                             )
-                            if (model.pages.size > 1) {
-                                DropdownMenuItem(
-                                    text = { Text("Фильтр на все страницы") },
-                                    onClick = { action(model::applyFilterToAll) },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Очистить пятна") },
-                                onClick = { action { model.show(SkyScreen.CLEANUP) } },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Пометки") },
-                                onClick = { action { model.show(SkyScreen.MARKUP) } },
-                            )
-                            if (page.region != Crop.Full) {
-                                DropdownMenuItem(
-                                    text = { Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление") },
-                                    onClick = { action(model::toggleBookCurve) },
-                                )
-                            }
                         }
                     }
-                    SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, model::showReplacement)
-                    SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, model::remove)
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(if (maxWidth < 288.dp) 0.dp else 6.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, model::rotate)
+                        SkyAction(Icons.Filled.Edit, "Обрезать", enabled) { model.show(SkyScreen.CROP) }
+                        Box {
+                            SkyAction(painterResource(R.drawable.ic_page_adjust), "Обработка", enabled) { adjustMenu = true }
+                            DropdownMenu(expanded = adjustMenu, onDismissRequest = { adjustMenu = false }) {
+                                fun action(run: () -> Unit) {
+                                    adjustMenu = false
+                                    run()
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Яркость и контраст") }, onClick = { action { tonesOpen = true } },
+                                )
+                                if (model.pages.size > 1) {
+                                    DropdownMenuItem(
+                                        text = { Text("Фильтр на все страницы") },
+                                        onClick = { action(model::applyFilterToAll) },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Очистить пятна") },
+                                    onClick = { action { model.show(SkyScreen.CLEANUP) } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Пометки") },
+                                    onClick = { action { model.show(SkyScreen.MARKUP) } },
+                                )
+                                if (page.region != Crop.Full) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление") },
+                                        onClick = { action(model::toggleBookCurve) },
+                                    )
+                                }
+                            }
+                        }
+                        SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, model::showReplacement)
+                        SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, model::remove)
+                    }
+                    Filters(page.filter, enabled, filterColumns, model::filter)
+                    PageStrip(model, enabled)
                 }
-                Filters(page.filter, enabled, model::filter)
-                PageStrip(model, enabled)
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(onClick = onPdf, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Сохранить PDF")
+                    val pdfLabel = if (condensed) Modifier.semantics { contentDescription = "Сохранить PDF" } else Modifier
+                    Button(
+                        onClick = onPdf, enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp).then(pdfLabel),
+                    ) {
+                        Text(if (condensed) "PDF" else "Сохранить PDF", maxLines = 1)
                     }
                     SkyAction(painterResource(R.drawable.ic_export_images), "Экспорт изображений", enabled) {
                         imagesOpen = true
@@ -342,8 +374,8 @@ internal fun EditorScreen(
 
 @Composable
 private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Boolean) -> Unit) {
-    var format by remember { mutableStateOf(ExportFormat.PNG) }
-    var all by remember { mutableStateOf(false) }
+    var format by rememberSaveable { mutableStateOf(ExportFormat.PNG) }
+    var all by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Экспорт изображений") },
@@ -374,9 +406,15 @@ private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Bool
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Filters(current: PageFilter, enabled: Boolean, onFilter: (PageFilter) -> Unit) {
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+private fun Filters(current: PageFilter, enabled: Boolean, columns: Int, onFilter: (PageFilter) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        maxItemsInEachRow = columns,
+    ) {
         PageFilter.entries.forEach { filter ->
             val active = current == filter
             val background by animateColorAsState(
@@ -385,7 +423,7 @@ private fun Filters(current: PageFilter, enabled: Boolean, onFilter: (PageFilter
                 label = "Filter selection",
             )
             Box(
-                Modifier.weight(if (filter == PageFilter.ORIGINAL) 1.24f else 1f).heightIn(min = 48.dp)
+                Modifier.weight(if (columns == 4 && filter == PageFilter.ORIGINAL) 1.24f else 1f).heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(background)
                     .clickable(enabled = enabled, role = Role.Button) { onFilter(filter) }
@@ -463,7 +501,7 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
 
 @Composable
 internal fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
-    val result by pageBitmap(file, page, edge)
+    val result by pageBitmap(file, if (page.marks.isEmpty()) page else page.copy(marks = emptyList()), edge)
     val bitmap = result?.getOrNull()
     val mono by key(bitmap, page.filter) {
         produceState<Bitmap?>(null) {
@@ -490,8 +528,25 @@ internal fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier)
                 ColorFilter.colorMatrix(ColorMatrix(it))
             }
         }
+        val contentModifier = if (page.marks.isEmpty()) previewModifier else previewModifier.drawWithContent {
+            drawContent()
+            val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
+            val width = bitmap.width * scale
+            val height = bitmap.height * scale
+            drawIntoCanvas { surface ->
+                val canvas = surface.nativeCanvas
+                val state = canvas.save()
+                try {
+                    canvas.translate((size.width - width) / 2f, (size.height - height) / 2f)
+                    canvas.clipRect(0f, 0f, width, height)
+                    drawPageMarks(canvas, page.marks, page.crop, width, height)
+                } finally {
+                    canvas.restoreToCount(state)
+                }
+            }
+        }
         Image(
-            (mono ?: bitmap).asImageBitmap(), contentDescription = null, modifier = previewModifier,
+            (mono ?: bitmap).asImageBitmap(), contentDescription = null, modifier = contentModifier,
             contentScale = ContentScale.Fit, colorFilter = color,
         )
     } else if (result?.isFailure == true && edge > 160) {

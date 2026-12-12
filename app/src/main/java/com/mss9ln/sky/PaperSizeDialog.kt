@@ -23,7 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -42,7 +44,7 @@ internal fun PaperSizeDialog(
     onDismiss: () -> Unit,
     onDone: (PaperSize?) -> Unit,
 ) {
-    var selected by remember(page.id) { mutableStateOf(page.paperSize) }
+    var selected by rememberSaveable(page.id) { mutableStateOf(page.paperSize) }
     val result by pageBitmap(file, page, 210)
     val bitmap = result?.getOrNull()
     val landscape = bitmap != null && bitmap.width > bitmap.height
@@ -51,7 +53,10 @@ internal fun PaperSizeDialog(
     val aspect = dimensions?.let { it.width / it.height }
         ?: bitmap?.let { it.width.toFloat() / it.height } ?: .707f
     val heightMm = paper?.let { if (landscape) it.widthMm else it.heightMm }
-    val previewHeight = if (heightMm == null) 94.dp else (94f * heightMm / 297f).coerceIn(66f, 132f).dp
+    val compact = LocalConfiguration.current.screenHeightDp < 540 || LocalDensity.current.fontScale > 1.35f
+    val previewFrame = if (compact) 76.dp else 142.dp
+    val previewHeight = (if (heightMm == null) 94.dp else (94f * heightMm / 297f).coerceIn(66f, 132f).dp)
+        .coerceAtMost(previewFrame - 8.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Формат страницы") },
@@ -61,7 +66,7 @@ internal fun PaperSizeDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(142.dp).clip(RoundedCornerShape(12.dp))
+                    Modifier.fillMaxWidth().height(previewFrame).clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {

@@ -25,7 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,21 +44,17 @@ import java.io.File
 
 @Composable
 internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone: (Crop, PageQuad?) -> Unit) {
-    var crop by remember(page.id) { mutableStateOf(page.crop) }
-    var geometry by remember(page.id) { mutableStateOf(page.perspective) }
-    var detecting by remember(page.id) { mutableStateOf(false) }
-    var detectionFailed by remember(page.id) { mutableStateOf(false) }
-    val preview by pageBitmap(original, page.copy(crop = Crop.Full, perspective = geometry), 1100)
+    var edit by rememberSaveable(page.id, stateSaver = CropEditSaver) { mutableStateOf(CropEdit(page.crop, page.perspective)) }
+    var detecting by rememberSaveable(page.id) { mutableStateOf(false) }
+    var detectionFailed by rememberSaveable(page.id) { mutableStateOf(false) }
+    val preview by pageBitmap(original, page.copy(crop = Crop.Full, perspective = edit.perspective), 1100)
     val bitmap = preview?.getOrNull()
 
     LaunchedEffect(detecting, page.id) {
         if (!detecting) return@LaunchedEffect
         val corners = withContext(Dispatchers.IO) { runCatching { PageImages.edges(original, page) }.getOrNull() }
         detectionFailed = corners == null
-        if (corners != null) {
-            geometry = corners
-            crop = Crop.Full
-        }
+        if (corners != null) edit = CropEdit(Crop.Full, corners)
         detecting = false
     }
 
@@ -82,7 +79,7 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
                 val imageWidth = minOf(maxWidth, maxHeight * aspect)
                 Box(Modifier.size(imageWidth, imageWidth / aspect)) {
                     Image(bitmap.asImageBitmap(), contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                    CropHandles(crop, { crop = it })
+                    CropHandles(edit.crop) { edit = edit.copy(crop = it) }
                 }
             } else if (preview?.isFailure == true) {
                 Text("Страница не открылась")
@@ -92,8 +89,7 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             TextButton(
                 onClick = {
-                    crop = Crop.Full
-                    geometry = null
+                    edit = CropEdit(Crop.Full, null)
                     detectionFailed = false
                 },
                 enabled = !detecting,
@@ -107,7 +103,7 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Авто") }
             Button(
-                onClick = { onDone(crop, geometry) }, enabled = bitmap != null && !detecting,
+                onClick = { onDone(edit.crop, edit.perspective) }, enabled = bitmap != null && !detecting,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("Готово")
@@ -115,6 +111,26 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
         }
     }
 }
+
+private data class CropEdit(val crop: Crop, val perspective: PageQuad?)
+
+private val CropEditSaver = Saver<CropEdit, FloatArray>(
+    save = { edit ->
+        val crop = edit.crop
+        val shape = edit.perspective?.corners.orEmpty().flatMap { listOf(it.x, it.y) }.toFloatArray()
+        floatArrayOf(crop.left, crop.top, crop.right, crop.bottom) + shape
+    },
+    restore = { values ->
+        if (values.size != 4 && values.size != 12) {
+            null
+        } else {
+            val crop = Crop(values[0], values[1], values[2], values[3])
+            fun corner(offset: Int) = PageCorner(values[offset], values[offset + 1])
+            val shape = if (values.size == 12) PageQuad(corner(4), corner(6), corner(8), corner(10)) else null
+            CropEdit(crop, shape)
+        }
+    },
+)
 
 @Composable
 private fun CropHandles(crop: Crop, update: (Crop) -> Unit) {

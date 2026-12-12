@@ -11,7 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,7 +39,6 @@ import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -267,16 +269,6 @@ internal fun CaptureScreen(
                             )
                             Icon(Icons.Filled.KeyboardArrowDown, "Выбор камеры")
                         }
-                    } else {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            shape = RoundedCornerShape(24.dp),
-                        ) {
-                            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                                Text(chosen.title, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
                     }
                     if (model.canSwitchCaptureMode) {
                         Box {
@@ -305,13 +297,17 @@ internal fun CaptureScreen(
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().heightIn(min = 66.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 66.dp)) {
+                val compact = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.4f
                 if (model.canSwitchCaptureMode && review?.returnToEditor != true) {
-                    FilledTonalButton(
-                        onClick = onOpen, enabled = !model.busy,
-                        modifier = Modifier.align(Alignment.CenterStart).heightIn(min = 48.dp),
-                    ) {
-                        Text("Открыть")
+                    Box(Modifier.align(Alignment.CenterStart)) {
+                        if (compact) {
+                            SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !model.busy, onOpen)
+                        } else {
+                            FilledTonalButton(onClick = onOpen, enabled = !model.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Открыть")
+                            }
+                        }
                     }
                 }
                 Box(Modifier.align(Alignment.Center)) {
@@ -321,7 +317,8 @@ internal fun CaptureScreen(
                     onClick = { model.show(SkyScreen.EDITOR) },
                     modifier = Modifier.align(Alignment.CenterEnd).heightIn(min = 48.dp)
                         .semantics { contentDescription = "Страницы" },
-                ) { Text(model.pages.size.toString()) }
+                    contentPadding = if (compact) PaddingValues(horizontal = 10.dp) else ButtonDefaults.ContentPadding,
+                ) { Text(model.pages.size.toString(), maxLines = 1) }
             }
         }
     }
