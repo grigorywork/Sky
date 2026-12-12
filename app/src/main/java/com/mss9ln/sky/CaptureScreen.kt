@@ -63,9 +63,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -239,7 +242,14 @@ internal fun CaptureScreen(
                     Text("Разрешить камеру")
                 }
                 error != null -> {
-                    Text(requireNotNull(error), color = Color.White)
+                    Text(
+                        requireNotNull(error),
+                        Modifier.background(Color(0xCC000000), MaterialTheme.shapes.large)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
                     if (main != null && chosen?.id != main.id) {
                         Button(onClick = { model.preferences.chooseLens(main.id) }) { Text("Основная") }
                     }
