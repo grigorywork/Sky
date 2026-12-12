@@ -9,7 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 
-internal const val CAMERA_JPEG_QUALITY = 92
+internal const val CAMERA_JPEG_QUALITY = 96
 
 internal fun Image.writeCameraJpeg(photo: File, orientation: Int) {
     when (format) {

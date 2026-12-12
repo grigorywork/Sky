@@ -32,6 +32,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val CAPTURE_TIMEOUT_MS = 5_000L
+private const val METERING_TIMEOUT_MS = 750L
 private val CAMERA_RETRY_DELAYS_MS = longArrayOf(500, 1_500, 3_000, 6_000)
 
 private fun CameraAccessException.canReconnect(): Boolean = when (reason) {
@@ -247,6 +248,8 @@ private class CameraSession(
     private var released = false
     private var reconnect = false
     private var capturing = false
+    private var waitingForMetering = false
+    private var focusTriggered = false
     private var captureGeneration = 0
     private var captureOrientation = 0
     private var captureTimestamp: Long? = null
@@ -254,6 +257,7 @@ private class CameraSession(
     private var awaitingPhysicalTimestamp = false
     private var earlyImage: Image? = null
     private val captureTimeout = Runnable(::reportCaptureError)
+    private val meteringTimeout = Runnable(::finishMetering)
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
@@ -367,16 +371,19 @@ private class CameraSession(
         fail("Объектив недоступен")
     }
 
-    private fun repeatPreview(camera: CameraDevice, active: CameraCaptureSession) {
-        val preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+    private fun previewRequest(camera: CameraDevice, focusTrigger: Int? = null): CaptureRequest =
+        camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(requireNotNull(previewSurface))
             configureFocusAndLight()
-        }
-        active.setRepeatingRequest(preview.build(), null, handler)
+            focusTrigger?.let { set(CaptureRequest.CONTROL_AF_TRIGGER, it) }
+        }.build()
+
+    private fun repeatPreview(camera: CameraDevice, active: CameraCaptureSession) {
+        active.setRepeatingRequest(previewRequest(camera), null, handler)
     }
 
     private fun CaptureRequest.Builder.configureFocusAndLight() {
-        if (lens.autofocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        lens.focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
         if (lens.flash) set(CaptureRequest.FLASH_MODE, if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
     }
 
@@ -402,51 +409,85 @@ private class CameraSession(
         handler.post {
             val camera = device ?: return@post
             val active = session ?: return@post
-            val reader = imageReader ?: return@post
-            if (capturing || closed.get()) return@post
+            if (imageReader == null || capturing || closed.get()) return@post
             capturing = true
-            awaitingPhysicalTimestamp = lens.physicalId != null
+            captureOrientation = (lens.orientation - deviceRotation + 360) % 360
             val generation = ++captureGeneration
             ready(false)
+            waitingForMetering = true
+            handler.postDelayed(meteringTimeout, METERING_TIMEOUT_MS)
             try {
-                captureOrientation = (lens.orientation - deviceRotation + 360) % 360
-                val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                    addTarget(reader.surface)
-                    configureFocusAndLight()
-                    if (reader.imageFormat == ImageFormat.JPEG) {
-                        set(CaptureRequest.JPEG_ORIENTATION, captureOrientation)
-                        set(CaptureRequest.JPEG_QUALITY, CAMERA_JPEG_QUALITY.toByte())
-                    }
-                }
-                active.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
-                    override fun onCaptureStarted(
-                        session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long,
-                    ) {
-                        if (!capturing || closed.get() || generation != captureGeneration) return
-                        captureTimestamp = timestamp
-                        tryEarlyImage()
-                    }
-
+                active.setRepeatingRequest(previewRequest(camera), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
                         session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult,
                     ) {
-                        if (!capturing || closed.get() || generation != captureGeneration) return
-                        if (captureTimestamp == null) captureTimestamp = result.get(CaptureResult.SENSOR_TIMESTAMP)
-                        markResult(physicalTime(result))
-                        // A completed capture result can precede the JPEG encoder's output.
-                        if (capturing) waitForPhoto()
-                    }
-
-                    override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                        if (capturing && generation == captureGeneration) {
-                            if (failure.wasImageCaptured()) waitForPhoto() else reportCaptureError()
+                        if (!waitingForMetering || closed.get() || generation != captureGeneration) return
+                        val metering = physicalResult(result) ?: result
+                        val focus = metering.get(CaptureResult.CONTROL_AF_STATE)
+                        val exposure = metering.get(CaptureResult.CONTROL_AE_STATE)
+                        if (!focusTriggered && shouldTriggerCaptureFocus(lens.focusMode, focus)) {
+                            focusTriggered = true
+                            runCatching {
+                                active.capture(previewRequest(camera, CaptureRequest.CONTROL_AF_TRIGGER_START), this, handler)
+                            }
+                        } else if (captureMeteringSettled(lens.focusMode, focusTriggered, focus, exposure)) {
+                            finishMetering()
                         }
                     }
                 }, handler)
-                waitForPhoto()
             } catch (_: Exception) {
-                reportCaptureError()
+                finishMetering()
             }
+        }
+    }
+
+    private fun finishMetering() {
+        if (!waitingForMetering || closed.get()) return
+        waitingForMetering = false
+        handler.removeCallbacks(meteringTimeout)
+        val camera = device ?: return reportCaptureError()
+        val active = session ?: return reportCaptureError()
+        val reader = imageReader ?: return reportCaptureError()
+        val generation = captureGeneration
+        awaitingPhysicalTimestamp = lens.physicalId != null
+        try {
+            repeatPreview(camera, active)
+            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader.surface)
+                configureFocusAndLight()
+                if (reader.imageFormat == ImageFormat.JPEG) {
+                    set(CaptureRequest.JPEG_ORIENTATION, captureOrientation)
+                    set(CaptureRequest.JPEG_QUALITY, CAMERA_JPEG_QUALITY.toByte())
+                }
+            }
+            active.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureStarted(
+                    session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long,
+                ) {
+                    if (!capturing || closed.get() || generation != captureGeneration) return
+                    captureTimestamp = timestamp
+                    tryEarlyImage()
+                }
+
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult,
+                ) {
+                    if (!capturing || closed.get() || generation != captureGeneration) return
+                    if (captureTimestamp == null) captureTimestamp = result.get(CaptureResult.SENSOR_TIMESTAMP)
+                    markResult(physicalResult(result)?.get(CaptureResult.SENSOR_TIMESTAMP))
+                    // A completed capture result can precede the JPEG encoder's output.
+                    if (capturing) waitForPhoto()
+                }
+
+                override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                    if (capturing && generation == captureGeneration) {
+                        if (failure.wasImageCaptured()) waitForPhoto() else reportCaptureError()
+                    }
+                }
+            }, handler)
+            waitForPhoto()
+        } catch (_: Exception) {
+            reportCaptureError()
         }
     }
 
@@ -461,10 +502,10 @@ private class CameraSession(
     }
 
     @Suppress("DEPRECATION")
-    private fun physicalTime(result: TotalCaptureResult): Long? {
+    private fun physicalResult(result: TotalCaptureResult): CaptureResult? {
         val id = lens.physicalId ?: return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
-        return result.physicalCameraResults[id]?.get(CaptureResult.SENSOR_TIMESTAMP)
+        return result.physicalCameraResults[id]
     }
 
     private fun markResult(timestamp: Long?) {
@@ -480,7 +521,7 @@ private class CameraSession(
     }
 
     private fun matchImage(image: Image) {
-        if (!capturing || closed.get()) {
+        if (!capturing || waitingForMetering || closed.get()) {
             image.close()
             return
         }
@@ -541,6 +582,18 @@ private class CameraSession(
 
     private fun clearCapture() {
         handler.removeCallbacks(captureTimeout)
+        handler.removeCallbacks(meteringTimeout)
+        waitingForMetering = false
+        if (focusTriggered) {
+            focusTriggered = false
+            val camera = device
+            val active = session
+            if (!closed.get() && camera != null && active != null) {
+                runCatching {
+                    active.capture(previewRequest(camera, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL), null, handler)
+                }
+            }
+        }
         capturing = false
         captureTimestamp = null
         physicalTimestamp = null

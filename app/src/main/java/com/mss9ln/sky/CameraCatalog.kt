@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -48,7 +49,7 @@ internal data class Lens(
     val focusDiopters: Float?,
     val preview: Size,
     val stillOutputs: List<StillOutput>,
-    val autofocus: Boolean,
+    val focusMode: Int?,
     val flash: Boolean,
     val primary: Boolean = false,
     val title: String = "",
@@ -184,14 +185,19 @@ internal object CameraCatalog {
         val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
         val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
             ?.firstOrNull { it.isFinite() && it > 0f }
+        val focusModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+        val focusMode = listOf(
+            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE,
+            CaptureRequest.CONTROL_AF_MODE_AUTO,
+            CaptureRequest.CONTROL_AF_MODE_MACRO,
+        ).firstOrNull { focusModes?.contains(it) == true }
         return Lens(
             id, physical,
             characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
             if (sensor != null && sensor.isFinite() && sensor > 0f && focal != null) focal * 36f / sensor else null,
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
             preview, stillOutputs,
-            characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
-                ?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,
+            focusMode,
             characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
         )
     }
