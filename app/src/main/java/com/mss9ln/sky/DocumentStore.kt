@@ -67,7 +67,7 @@ internal class DocumentStore(directory: File) {
         }
     }
 
-    fun save(pages: List<Page>, added: List<Page> = emptyList()) {
+    fun save(pages: List<Page>, added: List<Page> = emptyList(), keepSources: Set<String> = emptySet()): Boolean {
         val durable = try {
             index.save(encode(pages))
         } catch (error: Exception) {
@@ -75,10 +75,15 @@ internal class DocumentStore(directory: File) {
             throw error
         }
         if (durable) {
-            val retain = pages.mapTo(mutableSetOf(), Page::source)
+            val retain = pages.mapTo(keepSources.toMutableSet(), Page::source)
             sources.listFiles()?.filter { it.isFile && isOriginalName(it.name) && it.name !in retain }
                 ?.forEach(File::delete)
         }
+        return durable
+    }
+
+    fun discardRetained(names: Set<String>) {
+        names.filter(::isOriginalName).forEach { File(sources, it).delete() }
     }
 
     private fun encode(pages: List<Page>): ByteArray {

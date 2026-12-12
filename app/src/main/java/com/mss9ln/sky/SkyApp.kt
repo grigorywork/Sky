@@ -177,14 +177,14 @@ internal fun SkyApp(model: SkyViewModel) {
         snackbar.showSnackbar(message)
         if (model.message == message) model.clearMessage()
     }
-    val appearanceUndo = model.appearanceUndo.takeIf { model.screen == SkyScreen.EDITOR }
-    LaunchedEffect(appearanceUndo) {
-        val change = appearanceUndo ?: return@LaunchedEffect
+    val editUndo = model.editUndo.takeIf { model.screen == SkyScreen.EDITOR }
+    LaunchedEffect(editUndo) {
+        val change = editUndo ?: return@LaunchedEffect
         try {
-            val result = snackbar.showSnackbar("Применено ко всем", "Отменить", duration = SnackbarDuration.Long)
-            if (result == SnackbarResult.ActionPerformed) model.undoAppearance(change)
+            val result = snackbar.showSnackbar(change.message, "Отменить", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) model.undoEdit(change)
         } finally {
-            model.dismissAppearanceUndo(change)
+            model.dismissEditUndo(change)
         }
     }
     LaunchedEffect(model.preparedShare) {

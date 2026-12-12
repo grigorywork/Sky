@@ -158,7 +158,7 @@ internal fun EditorScreen(
         val filterColumns = when {
             maxWidth < 236.dp && fontScale > 1.6f -> 1
             condensed -> 2
-            multiplePages && maxWidth >= 356.dp * fontScale.coerceAtLeast(1f) -> 5
+            multiplePages && maxWidth >= 320.dp * fontScale.coerceAtLeast(1f) -> 5
             else -> 4
         }
         Column(
@@ -230,8 +230,8 @@ internal fun EditorScreen(
                         ) {
                             Text(page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла")
                         }
-                        PreviewImage(
-                            model.source(page), page, 960,
+                        EditorPagePreview(
+                            model.source(page), page,
                             (if (compact) Modifier.height(164.dp) else Modifier.weight(1f)).fillMaxWidth().padding(8.dp),
                         )
                         if (page.pdfIndex != null && !page.preservesPdf) {
@@ -445,6 +445,14 @@ private fun EditorTools(
                         Spacer(Modifier.size(6.dp))
                         Text("Пометки")
                     }
+                    TextButton(
+                        onClick = model::copyPageText, enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Скопировать текст страницы" },
+                    ) {
+                        Icon(painterResource(R.drawable.ic_copy_text), null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Текст")
+                    }
                     if (page.region != Crop.Full) {
                         TextButton(onClick = model::toggleBookCurve, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление")
@@ -508,13 +516,21 @@ private fun Filters(
     ) {
         PageFilter.entries.forEach { filter ->
             val active = current == filter
+            val weight = if (columns == 5) {
+                when (filter) {
+                    PageFilter.ORIGINAL -> 1.30f
+                    PageFilter.AUTO -> .84f
+                    PageFilter.GRAY -> .98f
+                    PageFilter.MONO -> .75f
+                }
+            } else if (columns == 4 && filter == PageFilter.ORIGINAL) 1.24f else 1f
             val background by animateColorAsState(
                 if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                 tween(140),
                 label = "Filter selection",
             )
             Box(
-                Modifier.weight(if (columns >= 4 && filter == PageFilter.ORIGINAL) 1.24f else 1f).heightIn(min = 48.dp)
+                Modifier.weight(weight).heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(background)
                     .clickable(enabled = enabled, role = Role.Button) { onFilter(filter) }
@@ -530,7 +546,7 @@ private fun Filters(
             }
         }
         if (onApplyToAll != null) {
-            val width = if (columns == 5) Modifier.weight(1.48f) else Modifier
+            val width = if (columns == 5) Modifier.weight(1.53f) else Modifier
             FilledTonalButton(
                 onClick = onApplyToAll,
                 enabled = enabled && canApplyToAll,

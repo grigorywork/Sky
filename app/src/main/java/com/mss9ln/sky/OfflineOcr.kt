@@ -44,9 +44,23 @@ internal class OfflineOcr(private val context: Context) {
     }
 
     fun open(pdf: PDDocument, checkpoint: () -> Unit = {}): TextLayer {
+        val font = context.assets.open("ocr/DejaVuSans.ttf").use { PDType0Font.load(pdf, it, true) }
+        return TextLayer(engine(checkpoint), font)
+    }
+
+    fun readText(image: Bitmap, checkpoint: () -> Unit): String {
+        val engine = engine(checkpoint)
+        return try {
+            engine.setImage(image)
+            engine.getUTF8Text().orEmpty().trim().also { checkpoint() }
+        } finally {
+            engine.recycle()
+        }
+    }
+
+    private fun engine(checkpoint: () -> Unit): TessBaseAPI {
         prepare(checkpoint)
         checkpoint()
-        val font = context.assets.open("ocr/DejaVuSans.ttf").use { PDType0Font.load(pdf, it, true) }
         val engine = try {
             TessBaseAPI()
         } catch (_: LinkageError) {
@@ -56,7 +70,7 @@ internal class OfflineOcr(private val context: Context) {
             if (!engine.init(home.path, "rus+eng")) throw OcrError("Модели поиска недоступны")
             checkpoint()
             engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
-            return TextLayer(engine, font)
+            return engine
         } catch (error: Exception) {
             engine.recycle()
             throw error

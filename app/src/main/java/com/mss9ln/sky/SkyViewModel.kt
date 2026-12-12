@@ -1,10 +1,15 @@
 package com.mss9ln.sky
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -133,7 +138,14 @@ internal class SkyPreferences(application: Application) {
 
 internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
-internal class AppliedAppearance(val before: List<Page>, val after: List<Page>)
+internal class EditUndo(
+    val message: String,
+    val before: List<Page>,
+    val after: List<Page>,
+    val previousSelection: String?,
+    val store: DocumentStore,
+    val discardableSources: Set<String>,
+)
 
 private data class OpenDraft(val id: String, val store: DocumentStore, val pages: List<Page>, val selection: String?)
 
@@ -169,8 +181,8 @@ internal class SkyViewModel(
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    private var appliedAppearance by mutableStateOf<AppliedAppearance?>(null)
-    val appearanceUndo get() = appliedAppearance?.takeIf { it.after === pages }
+    private var lastUndo by mutableStateOf<EditUndo?>(null)
+    val editUndo get() = lastUndo?.takeIf { it.after === pages }
     var preparedShare by mutableStateOf<Uri?>(null)
         private set
     var captureReview by mutableStateOf<CaptureReview?>(null)
@@ -452,19 +464,49 @@ internal class SkyViewModel(
     fun clean(spots: List<PageSpot>) = edit { it.copy(spots = spots) }
     fun annotate(marks: List<PageMark>) = edit { it.copy(marks = marks) }
 
+    fun copyPageText() {
+        val page = current ?: return
+        if (!canEdit()) return
+        task("Текст не скопирован") {
+            val text = withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                exporter.pageText(page, context::ensureActive)
+            }
+            when {
+                text.isBlank() -> message = "Текст не найден"
+                text.length > 100_000 -> message = "Текст слишком длинный"
+                else -> {
+                    val clipboard = application.getSystemService(ClipboardManager::class.java)
+                        ?: throw IOException("Буфер обмена недоступен")
+                    val clip = ClipData.newPlainText("Sky", text)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) message = "Текст скопирован"
+                }
+            }
+        }
+    }
+
     fun applyAppearanceToAll() {
         val selected = current ?: return
-        val before = pages
-        val after = before.map { it.copy(filter = selected.filter, tones = selected.tones) }
-        update(after, selected.id) { appliedAppearance = AppliedAppearance(before, after) }
+        val after = pages.map { it.copy(filter = selected.filter, tones = selected.tones) }
+        update(after, selected.id, undoMessage = "Применено ко всем")
     }
 
-    fun undoAppearance(change: AppliedAppearance) {
-        if (appearanceUndo === change) update(change.before, selection)
+    fun undoEdit(change: EditUndo) {
+        if (editUndo === change) update(change.before, selection ?: change.previousSelection)
     }
 
-    fun dismissAppearanceUndo(change: AppliedAppearance) {
-        if (appliedAppearance === change) appliedAppearance = null
+    fun dismissEditUndo(change: EditUndo) {
+        if (lastUndo !== change) return
+        lastUndo = null
+        if (change.discardableSources.isNotEmpty() && (pages === change.after || store !== change.store)) {
+            viewModelScope.launch(Dispatchers.IO) { change.store.discardRetained(change.discardableSources) }
+        }
     }
 
     fun toggleBookCurve() {
@@ -478,7 +520,7 @@ internal class SkyViewModel(
         task("Не удалось выпрямить страницу") {
             val after = withContext(Dispatchers.IO) {
                 val curve = PageImages.bookCurve(store.source(selected), selected) ?: return@withContext null
-                before.map { if (it.id == selected.id) it.copy(bookCurve = curve) else it }.also(store::save)
+                before.map { if (it.id == selected.id) it.copy(bookCurve = curve) else it }.also { store.save(it) }
             }
             if (after != null) pages = after else message = "Изгиб не найден"
         }
@@ -490,14 +532,17 @@ internal class SkyViewModel(
         val oldIndex = pages.indexOfFirst { it.id == selection }
         val remaining = pages.filterNot { it.id in ids }
         val retained = selection?.takeIf { id -> remaining.any { it.id == id } }
-        update(remaining, retained ?: remaining.getOrNull(oldIndex.coerceIn(0, maxOf(0, remaining.lastIndex)))?.id)
+        val next = retained ?: remaining.getOrNull(oldIndex.coerceIn(0, maxOf(0, remaining.lastIndex)))?.id
+        val removedSources = pages.mapTo(mutableSetOf(), Page::source) - remaining.mapTo(mutableSetOf(), Page::source)
+        update(
+            remaining, next,
+            undoMessage = if (ids.size == 1) "Страница удалена" else "Страницы удалены",
+            keepSources = removedSources,
+        )
     }
 
     fun remove() {
-        val index = pages.indexOfFirst { it.id == selection }
-        if (index < 0) return
-        val result = pages.toMutableList().apply { removeAt(index) }
-        update(result, result.getOrNull(index.coerceAtMost(result.lastIndex))?.id)
+        selection?.let { removePages(setOf(it)) }
     }
 
     fun move(id: String, by: Int) {
@@ -514,7 +559,12 @@ internal class SkyViewModel(
         update(pages.map { if (it.id == id) transform(it) else it }, id)
     }
 
-    private fun update(result: List<Page>, selected: String?, afterSave: () -> Unit = {}) {
+    private fun update(
+        result: List<Page>,
+        selected: String?,
+        undoMessage: String? = null,
+        keepSources: Set<String> = emptySet(),
+    ) {
         if (!canEdit() || result == pages) return
         val previous = pages
         val previousSelection = selection
@@ -524,9 +574,11 @@ internal class SkyViewModel(
             pages = previous
             selection = previousSelection
         }) {
-            withContext(Dispatchers.IO) { store.save(result) }
+            val durable = withContext(Dispatchers.IO) { store.save(result, keepSources = keepSources) }
             rememberDraftPosition()
-            afterSave()
+            if (undoMessage != null) {
+                lastUndo = EditUndo(undoMessage, previous, result, previousSelection, store, if (durable) keepSources else emptySet())
+            }
         }
     }
 

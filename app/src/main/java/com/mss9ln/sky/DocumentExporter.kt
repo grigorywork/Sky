@@ -143,6 +143,26 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
+    fun pageText(page: Page, checkpoint: () -> Unit): String {
+        val source = store.source(page)
+        val pdfPage = page.pdfIndex
+        if (pdfPage != null && page.preservesPdf) {
+            val text = PDDocument.load(source, scratchMemory()).use { document ->
+                PDFTextStripper().apply {
+                    startPage = pdfPage + 1
+                    endPage = pdfPage + 1
+                }.getText(document).trim()
+            }
+            if (text.isNotEmpty()) return text
+        }
+        val image = PageImages.render(source, page, 1650, applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint)
+        return try {
+            ocr.readText(image, checkpoint)
+        } finally {
+            image.recycle()
+        }
+    }
+
     fun clearCache(): Boolean {
         val exports = listOf(SHARED, LEGACY_CLOUD_CACHE, PdfPreviews.DIRECTORY)
             .flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
