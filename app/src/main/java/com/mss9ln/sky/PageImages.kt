@@ -33,8 +33,9 @@ internal object PageImages {
     ): Bitmap {
         checkpoint()
         var bitmap = page.pdfIndex?.let { index ->
-            if (pdfCache == null) renderPdf(file, index, edge)
-            else PdfPreviews.read(file, pdfCache, checkpoint) { renderPdf(it, index, edge) }
+            val descriptor = if (pdfCache == null) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            else PdfPreviews.open(file, pdfCache, checkpoint)
+            renderPdf(descriptor, index, edge)
         } ?: readPhoto(file, edge)
         try {
             checkpoint()
@@ -291,8 +292,7 @@ internal object PageImages {
         return bitmap
     }
 
-    private fun renderPdf(file: File, index: Int, edge: Int): Bitmap {
-        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    private fun renderPdf(descriptor: ParcelFileDescriptor, index: Int, edge: Int): Bitmap {
         val renderer = try {
             PdfRenderer(descriptor)
         } catch (error: Exception) {

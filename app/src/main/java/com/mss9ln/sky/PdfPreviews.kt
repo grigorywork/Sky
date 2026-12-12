@@ -1,10 +1,12 @@
 package com.mss9ln.sky
 
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import kotlinx.coroutines.CancellationException
 import java.io.File
+import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -13,11 +15,16 @@ internal object PdfPreviews {
     private const val MAX_FILES = 12
     private const val MAX_BYTES = 64L * 1024 * 1024
 
-    fun <T> read(source: File, cache: File, checkpoint: () -> Unit, render: (File) -> T): T {
-        val preview = synchronized(this) { prepare(source, cache, checkpoint) }
-        return try {
+    fun open(source: File, cache: File, checkpoint: () -> Unit): ParcelFileDescriptor = synchronized(this) {
+        val preview = prepare(source, cache, checkpoint)
+        try {
             checkpoint()
-            render(preview.file)
+            try {
+                ParcelFileDescriptor.open(preview.file, ParcelFileDescriptor.MODE_READ_ONLY)
+            } catch (error: FileNotFoundException) {
+                if (preview.file == source) throw error
+                ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
         } finally {
             if (preview.temporary) preview.file.delete()
         }
@@ -28,8 +35,14 @@ internal object PdfPreviews {
         val key = "${source.name}-${source.length()}-${source.lastModified()}"
         val baked = File(directory, "$key.pdf")
         val unchanged = File(directory, "$key.plain")
-        if (baked.isFile) return Prepared(baked)
-        if (unchanged.isFile) return Prepared(source)
+        if (baked.isFile) {
+            markRecent(baked)
+            return Prepared(baked)
+        }
+        if (unchanged.isFile) {
+            markRecent(unchanged)
+            return Prepared(source)
+        }
         checkpoint()
         var staged: File? = null
         try {
@@ -70,7 +83,7 @@ internal object PdfPreviews {
     private fun prune(directory: File, retained: File) {
         var size = retained.length()
         var count = 1
-        val others = directory.listFiles().orEmpty().filter { it != retained && it.extension in listOf("pdf", "plain") }
+        val others = directory.listFiles().orEmpty().filter { it != retained && (it.extension == "pdf" || it.extension == "plain") }
         for (file in others.sortedByDescending(File::lastModified)) {
             val bytes = file.length()
             if (count >= MAX_FILES || size + bytes > MAX_BYTES) file.delete()
@@ -79,6 +92,11 @@ internal object PdfPreviews {
                 size += bytes
             }
         }
+    }
+
+    private fun markRecent(file: File) {
+        val now = System.currentTimeMillis()
+        if (now - file.lastModified() >= 30_000) file.setLastModified(now)
     }
 
     private data class Prepared(val file: File, val temporary: Boolean = false)

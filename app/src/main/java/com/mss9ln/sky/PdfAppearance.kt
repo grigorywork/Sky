@@ -18,15 +18,21 @@ internal fun bakePdfAppearances(document: PDDocument, page: PDPage): Boolean {
             return@mapNotNull null
         }
         val rect = annotation.rectangle ?: return@mapNotNull null
-        if (rect.width <= 0f || rect.height <= 0f) return@mapNotNull null
+        if (!rect.width.isPositiveSize() || !rect.height.isPositiveSize()) return@mapNotNull null
         val form = annotation.normalAppearanceStream ?: run {
             annotation.constructAppearances(document)
             annotation.normalAppearanceStream
         } ?: return@mapNotNull null
         val box = form.bBox ?: return@mapNotNull null
-        val bounds = RectF()
-        box.transform(form.matrix).computeBounds(bounds, true)
-        if (bounds.isEmpty) return@mapNotNull null
+        val matrix = form.matrix
+        val vertices = listOf(
+            matrix.transformPoint(box.lowerLeftX, box.lowerLeftY),
+            matrix.transformPoint(box.lowerLeftX, box.upperRightY),
+            matrix.transformPoint(box.upperRightX, box.lowerLeftY),
+            matrix.transformPoint(box.upperRightX, box.upperRightY),
+        )
+        val bounds = RectF(vertices.minOf { it.x }, vertices.minOf { it.y }, vertices.maxOf { it.x }, vertices.maxOf { it.y })
+        if (!bounds.width().isPositiveSize() || !bounds.height().isPositiveSize()) return@mapNotNull null
         PdfAppearance(form, rect, bounds, annotation.isNoRotate, annotation.optionalContent)
     }
     if (appearances.isEmpty()) return false
@@ -36,6 +42,8 @@ internal fun bakePdfAppearances(document: PDDocument, page: PDPage): Boolean {
     page.annotations = emptyList()
     return true
 }
+
+private fun Float.isPositiveSize(): Boolean = isFinite() && this > 0f
 
 private data class PdfAppearance(
     val form: PDAppearanceStream,
