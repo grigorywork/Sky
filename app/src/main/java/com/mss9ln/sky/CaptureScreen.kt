@@ -165,6 +165,7 @@ internal fun CaptureScreen(
                     },
                     onError = { error = it },
                     onPhoto = { file -> model.captured(file, shotMode) },
+                    onTorch = { torch = it },
                 )
             }
         }
@@ -208,7 +209,7 @@ internal fun CaptureScreen(
                 if (chosen?.flash == true) {
                     FilledTonalIconToggleButton(
                         checked = torch,
-                        onCheckedChange = { requested -> preview?.setTorch(requested) { torch = it } },
+                        onCheckedChange = { preview?.setTorch(it) },
                         enabled = cameraReady,
                         modifier = Modifier.size(48.dp),
                     ) {
@@ -352,14 +353,16 @@ private fun LivePreview(
     onReady: (Boolean) -> Unit,
     onError: (String) -> Unit,
     onPhoto: (java.io.File) -> Unit,
+    onTorch: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val ready by rememberUpdatedState(onReady)
     val error by rememberUpdatedState(onError)
     val photo by rememberUpdatedState(onPhoto)
+    val torch by rememberUpdatedState(onTorch)
     val view = remember(context, lens.id) {
-        CameraPreview(context, lens, { ready(it) }, { error(it) }, { photo(it) })
+        CameraPreview(context, lens, { ready(it) }, { error(it) }, { photo(it) }, { torch(it) })
     }
 
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())

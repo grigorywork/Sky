@@ -40,10 +40,10 @@ internal class CameraPreview(
     private val onReady: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
     private val onPhoto: (File) -> Unit,
+    private val onTorch: (Boolean) -> Unit,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var running = false
     private var worker: CameraSession? = null
-    private var torch = false
 
     init {
         surfaceTextureListener = this
@@ -63,13 +63,10 @@ internal class CameraPreview(
         worker?.capture(rotationDegrees(display?.rotation ?: Surface.ROTATION_0))
     }
 
-    fun setTorch(enabled: Boolean, onSet: (Boolean) -> Unit) {
+    fun setTorch(enabled: Boolean) {
         val active = worker ?: return
         active.setTorch(enabled) { value ->
-            if (worker === active) {
-                torch = value
-                onSet(value)
-            }
+            if (worker === active) onTorch(value)
         }
     }
 
@@ -97,13 +94,14 @@ internal class CameraPreview(
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
         configureTransform()
-        worker = CameraSession(context, lens, torch, onReady, onError, onPhoto).also { it.open(texture) }
+        worker = CameraSession(context, lens, onReady, onError, onPhoto).also { it.open(texture) }
     }
 
     private fun stop() {
         worker?.close()
         worker = null
         onReady(false)
+        onTorch(false)
     }
 
     private fun configureTransform() {
@@ -131,7 +129,6 @@ internal class CameraPreview(
 private class CameraSession(
     private val context: Context,
     private val lens: Lens,
-    initialTorch: Boolean,
     private val onReady: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
     private val onPhoto: (File) -> Unit,
@@ -148,7 +145,7 @@ private class CameraSession(
     private var session: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
     private var imageReader: ImageReader? = null
-    private var torch = initialTorch
+    private var torch = false
 
     @SuppressLint("MissingPermission")
     fun open(texture: SurfaceTexture) {
