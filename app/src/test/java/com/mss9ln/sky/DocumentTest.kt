@@ -52,4 +52,17 @@ class DocumentTest {
         assertEquals(0, right.turns)
         assertEquals(Crop.Full, capturedPages("capture.jpg", book = false).single().region)
     }
+
+    @Test
+    fun insertionPreservesTheExistingOrderAndKeepsEachBatchTogether() {
+        val first = Page("first.pdf", pdfIndex = 0)
+        val last = first.copy(id = "last", pdfIndex = 1)
+        val existing = listOf(first, last)
+        val spread = capturedPages("spread.jpg", book = true)
+        val photo = Page("inserted.jpg")
+        val withSpread = existing.withPagesAfter(first.id, spread)
+        assertEquals(listOf(first) + spread + last, withSpread)
+        assertEquals(listOf(first) + spread + listOf(photo, last), withSpread.withPagesAfter(spread.last().id, listOf(photo)))
+        assertEquals(existing + photo, existing.withPagesAfter("missing", listOf(photo)))
+    }
 }

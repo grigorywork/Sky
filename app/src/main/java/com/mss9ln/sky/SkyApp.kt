@@ -105,7 +105,7 @@ internal fun SkyApp(model: SkyViewModel) {
         model.queueImport(it)
     }
     val appendFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        model.queueImport(it, append = true)
+        model.finishAppend(it)
     }
     val galleryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val granted = GalleryCopy.canSave(context)
@@ -144,6 +144,11 @@ internal fun SkyApp(model: SkyViewModel) {
     val exportPdf = {
         if (model.stageExport(ExportFormat.PDF, all = true)) {
             openPicker(model::cancelExport) { savePdf.launch(model.preferences.nextFileStem() + ".pdf") }
+        }
+    }
+    val append = {
+        if (model.stageAppend()) {
+            openPicker(model::cancelAppend) { appendFiles.launch(arrayOf("image/*", "application/pdf")) }
         }
     }
     val exportImages: (ExportFormat, Boolean) -> Unit = { format, all ->
@@ -222,7 +227,7 @@ internal fun SkyApp(model: SkyViewModel) {
                             onLensSheet = { lensSheet = it },
                             cameraControls = { entry.value },
                             onOpen = { openPicker { openFiles.launch(arrayOf("image/*", "application/pdf")) } },
-                            onAppend = { openPicker { appendFiles.launch(arrayOf("image/*", "application/pdf")) } },
+                            onAppend = append,
                             onPdf = exportPdf,
                             onImages = exportImages,
                             onToggleGallery = toggleGallery,

@@ -151,10 +151,7 @@ internal class DocumentStore(directory: File) {
                 input.use { copyOriginal(it, original) }
                 when {
                     PageImages.isImage(original) -> listOf(Page(original.name))
-                    resolver.getType(uri) == "application/pdf" || hasPdfHeader(original) -> {
-                        if (uris.size != 1) throw ImportError("Выберите один PDF или фотографии")
-                        readPdf(original)
-                    }
+                    resolver.getType(uri) == "application/pdf" || hasPdfHeader(original) -> readPdf(original)
                     else -> throw ImportError("Фото не открывается")
                 }
             }.also { index.syncSources() }

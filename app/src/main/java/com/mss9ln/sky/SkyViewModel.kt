@@ -146,11 +146,12 @@ internal class SkyViewModel(
     val preferences = SkyPreferences(application)
 
     private var importQueue by mutableStateOf(ImportRequest.restoreQueue(savedState[IMPORT_REQUEST]))
+    private var pendingAppendAfter by mutableStateOf(savedState.get<String>(APPEND_AFTER))
     val pendingImport get() = importQueue.firstOrNull()
     var pendingExport by mutableStateOf(ExportRequest.restore(savedState[EXPORT_REQUEST]))
         private set
     var screen by mutableStateOf(
-        if (pendingImport != null || pendingExport != null) SkyScreen.EDITOR else SkyScreen.CAMERA,
+        if (pendingImport != null || pendingExport != null || pendingAppendAfter != null) SkyScreen.EDITOR else SkyScreen.CAMERA,
     )
         private set
     var editingToolsOpen by mutableStateOf(false)
@@ -172,6 +173,7 @@ internal class SkyViewModel(
     private var settingsBack = SkyScreen.CAMERA
     var cameraBack = false
         private set
+    private var cameraInsertAfter: String? = null
     var cardBackSide by mutableStateOf(false)
         private set
     private var replacement: String? = null
@@ -213,6 +215,7 @@ internal class SkyViewModel(
             return
         }
         replacement = null
+        cameraInsertAfter = null
         cardBackSide = false
         cameraBack = false
         screen = destination
@@ -225,6 +228,7 @@ internal class SkyViewModel(
     fun showAddPage() {
         show(SkyScreen.CAMERA)
         cameraBack = true
+        cameraInsertAfter = selection
     }
 
     fun showReplacement() {
@@ -258,10 +262,32 @@ internal class SkyViewModel(
         queueImport(uris)
     }
 
-    fun queueImport(uris: List<Uri>, append: Boolean = false) {
+    fun queueImport(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val request = ImportRequest(uris.distinct(), append)
+        val request = ImportRequest(uris.distinct(), append = false)
         updateImportQueue(importQueue + request)
+    }
+
+    fun stageAppend(): Boolean {
+        val anchor = selection ?: return false
+        if (!canEdit()) return false
+        pendingAppendAfter = anchor
+        savedState[APPEND_AFTER] = anchor
+        return true
+    }
+
+    fun finishAppend(uris: List<Uri>) {
+        val after = pendingAppendAfter
+        if (uris.isNotEmpty()) {
+            val request = ImportRequest(uris.distinct(), append = true, after = after)
+            updateImportQueue(importQueue + request)
+        }
+        cancelAppend()
+    }
+
+    fun cancelAppend() {
+        pendingAppendAfter = null
+        savedState.remove<String>(APPEND_AFTER)
     }
 
     fun cancelImport() {
@@ -282,7 +308,7 @@ internal class SkyViewModel(
         task("Файл не открылся") {
             val merged = withContext(Dispatchers.IO) {
                 val imported = store.import(application.contentResolver, request.uris)
-                val result = if (add) existing + imported else imported
+                val result = if (add) existing.withPagesAfter(request.after, imported) else imported
                 store.save(result, imported)
                 result to imported.first().id
             }
@@ -304,6 +330,7 @@ internal class SkyViewModel(
             return
         }
         val replaceId = replacement
+        val anchor = cameraInsertAfter
         val existing = pages
         val replace = existing.any { it.id == replaceId }
         val card = !replace && mode == CaptureMode.CARD
@@ -311,7 +338,7 @@ internal class SkyViewModel(
         val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
         val gallery = preferences.galleryCopies
         task("Фото не сохранилось") {
-            val (next, first) = withContext(Dispatchers.IO) {
+            val (next, images) = withContext(Dispatchers.IO) {
                 val captured = store.capture(file, mode == CaptureMode.BOOK && !replace).map { page ->
                     val corners = if (detect) runCatching { PageImages.edges(store.source(page), page) }.getOrNull() else null
                     page.copy(
@@ -325,13 +352,15 @@ internal class SkyViewModel(
                         else it
                     }
                 } else {
-                    existing + captured
+                    existing.withPagesAfter(anchor, captured)
                 }
                 store.save(result, captured)
-                result to captured.first()
+                result to captured
             }
+            val first = images.first()
             pages = next
             selection = if (replace) replaceId else first.id
+            if (anchor != null && cameraInsertAfter == anchor) cameraInsertAfter = images.last().id
             if (gallery) {
                 val copied = withContext(Dispatchers.IO) {
                     runCatching { GalleryCopy.save(application, store.source(first)) }.isSuccess
@@ -543,7 +572,7 @@ internal class SkyViewModel(
             message = "Черновик не открылся"
             return false
         }
-        return !busy && pendingExport == null && preparedShare == null
+        return !busy && pendingExport == null && preparedShare == null && pendingAppendAfter == null
     }
 
     private fun task(
@@ -574,6 +603,7 @@ internal class SkyViewModel(
 
     private companion object {
         const val IMPORT_REQUEST = "picker.import"
+        const val APPEND_AFTER = "picker.appendAfter"
         const val EXPORT_REQUEST = "picker.export"
         const val EXPORT_RESULT = "picker.destination"
     }

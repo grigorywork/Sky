@@ -4,10 +4,11 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.core.os.BundleCompat
 
-internal data class ImportRequest(val uris: List<Uri>, val append: Boolean) {
+internal data class ImportRequest(val uris: List<Uri>, val append: Boolean, val after: String? = null) {
     private fun save() = Bundle().apply {
         putParcelableArrayList("uris", ArrayList(uris))
         putBoolean("append", append)
+        putString("after", after)
     }
 
     companion object {
@@ -23,7 +24,7 @@ internal data class ImportRequest(val uris: List<Uri>, val append: Boolean) {
 
         private fun restore(state: Bundle): ImportRequest? {
             val uris = BundleCompat.getParcelableArrayList(state, "uris", Uri::class.java).orEmpty()
-            return if (uris.isEmpty()) null else ImportRequest(uris, state.getBoolean("append"))
+            return if (uris.isEmpty()) null else ImportRequest(uris, state.getBoolean("append"), state.getString("after"))
         }
     }
 }

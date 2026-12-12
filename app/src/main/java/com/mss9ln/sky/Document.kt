@@ -75,3 +75,11 @@ internal fun capturedPages(source: String, book: Boolean): List<Page> = if (book
 } else {
     listOf(Page(source))
 }
+
+internal fun List<Page>.withPagesAfter(anchor: String?, added: List<Page>): List<Page> {
+    if (anchor == null) return this + added
+    val position = indexOfFirst { it.id == anchor }
+    if (position == -1) return this + added
+    val split = position + 1
+    return subList(0, split) + added + subList(split, size)
+}
