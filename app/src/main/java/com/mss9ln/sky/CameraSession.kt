@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val CAPTURE_TIMEOUT_MS = 5_000L
+private const val CAPTURE_START_TIMEOUT_MS = 5_000L
+private const val CAPTURE_OUTPUT_TIMEOUT_MS = 8_000L
 private const val METERING_TIMEOUT_MS = 750L
 private val CAMERA_RETRY_DELAYS_MS = longArrayOf(500, 1_500, 3_000, 6_000)
 
@@ -467,6 +468,7 @@ private class CameraSession(
                     if (!capturing || closed.get() || generation != captureGeneration) return
                     captureTimestamp = timestamp
                     tryEarlyImage()
+                    if (capturing) waitForPhoto()
                 }
 
                 override fun onCaptureCompleted(
@@ -485,7 +487,7 @@ private class CameraSession(
                     }
                 }
             }, handler)
-            waitForPhoto()
+            waitForPhoto(CAPTURE_START_TIMEOUT_MS)
         } catch (_: Exception) {
             reportCaptureError()
         }
@@ -602,9 +604,9 @@ private class CameraSession(
         earlyImage = null
     }
 
-    private fun waitForPhoto() {
+    private fun waitForPhoto(timeout: Long = CAPTURE_OUTPUT_TIMEOUT_MS) {
         handler.removeCallbacks(captureTimeout)
-        handler.postDelayed(captureTimeout, CAPTURE_TIMEOUT_MS)
+        handler.postDelayed(captureTimeout, timeout)
     }
 
     private fun ready(value: Boolean) {
