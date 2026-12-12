@@ -274,13 +274,12 @@ private fun SkyDestination(
     onImages: (ExportFormat, Boolean) -> Unit,
     onToggleGallery: () -> Unit,
 ) {
-    val context = LocalContext.current
     when (destination) {
         SkyScreen.CAMERA -> CaptureScreen(
             model = model,
             lensSheet = lensSheet,
             onLensSheet = onLensSheet,
-            onOpen = if (model.cameraBack && model.canSwitchCaptureMode) onAppend else onOpen,
+            onOpen = onOpen,
             controlsProgress = cameraControls,
         )
         SkyScreen.EDITOR -> EditorScreen(
@@ -325,23 +324,14 @@ private fun SkyDestination(
                 },
             )
         }
-        SkyScreen.SETTINGS -> {
-            val lenses by availableCameraLenses(context.hasCameraPermission())
-            val available = lenses.orEmpty()
-            SettingsScreen(
-                preferences = model.preferences,
-                lensName = available.takeIf { it.size > 1 }?.preferredLens(model.preferences.lens)?.title,
-                onBack = model::backFromSettings,
-                onLenses = {
-                    model.backFromSettings()
-                    onLensSheet(true)
-                },
-                onMessage = model::showMessage,
-                canClearCache = !model.busy,
-                onClearCache = model::clearCache,
-                onToggleGallery = onToggleGallery,
-                onToggleOcr = model::toggleOcr,
-            )
-        }
+        SkyScreen.SETTINGS -> SettingsScreen(
+            preferences = model.preferences,
+            onBack = model::backFromSettings,
+            onMessage = model::showMessage,
+            canClearCache = !model.busy,
+            onClearCache = model::clearCache,
+            onToggleGallery = onToggleGallery,
+            onToggleOcr = model::toggleOcr,
+        )
     }
 }

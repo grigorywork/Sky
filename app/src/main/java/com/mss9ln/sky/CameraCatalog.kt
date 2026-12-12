@@ -23,7 +23,6 @@ import kotlin.math.abs
 internal data class Lens(
     val cameraId: String,
     val physicalId: String?,
-    val facing: Int,
     val orientation: Int,
     val sensorFocal: Float?,
     val focusDiopters: Float?,
@@ -32,10 +31,10 @@ internal data class Lens(
     val smallerJpeg: Size?,
     val autofocus: Boolean,
     val flash: Boolean,
+    val primary: Boolean = false,
     val title: String = "",
 ) {
     val id get() = if (physicalId == null) cameraId else cameraId + "/" + physicalId
-    val isFront get() = facing == CameraCharacteristics.LENS_FACING_FRONT
 }
 
 internal fun Context.hasCameraPermission(): Boolean =
@@ -43,8 +42,7 @@ internal fun Context.hasCameraPermission(): Boolean =
 
 internal fun List<Lens>.preferredLens(id: String?): Lens? =
     firstOrNull { it.id == id }
-        ?: firstOrNull { it.facing == CameraCharacteristics.LENS_FACING_BACK && it.physicalId == null }
-        ?: firstOrNull { !it.isFront }
+        ?: firstOrNull(Lens::primary)
         ?: firstOrNull()
 
 @Composable
@@ -62,7 +60,7 @@ internal object CameraCatalog {
         val manager = context.getSystemService(CameraManager::class.java)
         val topLevel = manager.cameraIdList.toList()
         val logical = topLevel.mapNotNull { id -> read(manager, id, null) }
-        val main = logical.firstOrNull { it.facing == CameraCharacteristics.LENS_FACING_BACK }
+        val main = logical.firstOrNull() ?: return emptyList()
         val physical = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             logical.flatMap { parent ->
                 val ids = try {
@@ -79,18 +77,17 @@ internal object CameraCatalog {
         } else {
             emptyList()
         }
-        val reference = main?.sensorFocal
+        val reference = main.sensorFocal
         val candidates = logical + physical
         val macro = candidates.filter { lens ->
-            lens.id != main?.id && lens.facing == CameraCharacteristics.LENS_FACING_BACK &&
-                (lens.focusDiopters ?: 0f) >= maxOf(10f, (main?.focusDiopters ?: 0f) * 1.4f)
+            lens.id != main.id && (lens.focusDiopters ?: 0f) >= maxOf(10f, (main.focusDiopters ?: 0f) * 1.4f)
         }.maxByOrNull { it.focusDiopters ?: 0f }
-        val named = candidates.mapIndexed { index, lens ->
+        val ordered = candidates.sortedWith(compareBy<Lens> { it.id == macro?.id }.thenBy { it.sensorFocal ?: Float.POSITIVE_INFINITY })
+        val named = ordered.mapIndexed { index, lens ->
             val ratio = if (reference != null) lens.sensorFocal?.div(reference) else null
             val title = when {
-                lens.id == main?.id -> "1× · Основная"
+                lens.id == main.id -> "1× · Основная"
                 lens.id == macro?.id -> "Макро"
-                lens.isFront -> "Фронтальная"
                 ratio == null -> "Камера " + (index + 1)
                 else -> {
                     val zoom = String.format(Locale.forLanguageTag("ru"), "%.1f", ratio).removeSuffix(",0")
@@ -101,7 +98,7 @@ internal object CameraCatalog {
                     }
                 }
             }
-            lens.copy(title = title)
+            lens.copy(primary = lens.id == main.id, title = title)
         }
         val counts = named.groupingBy(Lens::title).eachCount()
         return named.mapIndexed { index, lens ->
@@ -117,6 +114,7 @@ internal object CameraCatalog {
         } catch (_: CameraAccessException) {
             return null
         }
+        if (characteristics.get(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK) return null
         val capabilities = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toList().orEmpty()
         if (CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in capabilities) return null
         val formats = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
@@ -133,7 +131,6 @@ internal object CameraCatalog {
         val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
         return Lens(
             id, physical,
-            characteristics.get(CameraCharacteristics.LENS_FACING) ?: return null,
             characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
             if (sensor != null && sensor > 0f && focal != null) focal * 36f / sensor else null,
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),

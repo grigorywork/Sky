@@ -148,6 +148,13 @@ internal object PageImages {
 
     fun frameLight(bitmap: Bitmap): IntArray = sampleLight(bitmap, bitmap.width, bitmap.height)
 
+    fun mayBeBlurred(bitmap: Bitmap): Boolean {
+        val scale = minOf(1f, 720f / maxOf(bitmap.width, bitmap.height))
+        val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+        return hasSoftDocumentEdges(sampleLight(bitmap, width, height), width, height)
+    }
+
     private fun Bitmap.warp(shape: PageQuad): Bitmap {
         val points = shape.corners
         val from = FloatArray(8) { i ->

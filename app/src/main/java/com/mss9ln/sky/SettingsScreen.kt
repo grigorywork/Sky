@@ -57,9 +57,7 @@ import androidx.core.graphics.drawable.toBitmap
 @Composable
 internal fun SettingsScreen(
     preferences: SkyPreferences,
-    lensName: String?,
     onBack: () -> Unit,
-    onLenses: () -> Unit,
     onMessage: (String) -> Unit,
     canClearCache: Boolean,
     onClearCache: () -> Unit,
@@ -81,7 +79,6 @@ internal fun SettingsScreen(
             Text("Настройки", style = MaterialTheme.typography.titleLarge)
         }
         SettingsGroup("Камера", open, { open = it }) {
-            if (lensName != null) Setting("Объектив", onClick = onLenses) { Text(lensName) }
             Setting("Рамка", onClick = preferences::toggleGuides) {
                 Switch(checked = preferences.guides, onCheckedChange = null)
             }

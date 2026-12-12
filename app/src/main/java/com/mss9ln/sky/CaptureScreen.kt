@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -105,7 +106,6 @@ internal fun CaptureScreen(
 
     val lenses by availableCameraLenses(allowed)
     val available = lenses.orEmpty()
-    val main = available.preferredLens(null)
     val chosen = available.preferredLens(model.preferences.lens)
     var ready by remember(chosen?.id) { mutableStateOf(false) }
     var error by remember(chosen?.id) { mutableStateOf<String?>(null) }
@@ -191,11 +191,26 @@ internal fun CaptureScreen(
                 model.finishCaptureReview(review.page.id)
             }
             if (bitmap != null) {
+                val blurred by produceState(false, bitmap) {
+                    value = withContext(Dispatchers.Default) { PageImages.mayBeBlurred(bitmap) }
+                }
                 Image(
                     bitmap.asImageBitmap(), "Снимок",
                     Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(Color.Black),
                     contentScale = ContentScale.Fit,
                 )
+                if (blurred) {
+                    Text(
+                        "Возможен смаз",
+                        Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 58.dp)
+                            .graphicsLayer { alpha = reveal.value }
+                            .background(Color(0xE6223443), MaterialTheme.shapes.large)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
 
@@ -250,9 +265,6 @@ internal fun CaptureScreen(
                         color = Color.White,
                         textAlign = TextAlign.Center,
                     )
-                    if (main != null && chosen?.id != main.id) {
-                        Button(onClick = { model.preferences.chooseLens(main.id) }) { Text("Основная") }
-                    }
                 }
                 lenses != null && available.isEmpty() -> Text("Камера недоступна", color = Color.White)
             }
@@ -312,7 +324,7 @@ internal fun CaptureScreen(
             val shutterSize = if (shortViewport) 56.dp else 66.dp
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = shutterSize)) {
                 val compact = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.4f
-                if (model.canSwitchCaptureMode && review?.returnToEditor != true) {
+                if (!model.cameraBack && review?.returnToEditor != true) {
                     Box(Modifier.align(Alignment.CenterStart)) {
                         if (compact) {
                             SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !model.busy, onClick = onOpen)
@@ -326,12 +338,14 @@ internal fun CaptureScreen(
                 Box(Modifier.align(Alignment.Center)) {
                     Shutter(cameraReady, shutterSize, capture)
                 }
-                FilledTonalButton(
-                    onClick = { model.show(SkyScreen.EDITOR) },
-                    modifier = Modifier.align(Alignment.CenterEnd).heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Страницы" },
-                    contentPadding = if (compact) PaddingValues(horizontal = 10.dp) else ButtonDefaults.ContentPadding,
-                ) { Text(model.pages.size.toString(), maxLines = 1) }
+                if (!model.cameraBack) {
+                    FilledTonalButton(
+                        onClick = { model.show(SkyScreen.EDITOR) },
+                        modifier = Modifier.align(Alignment.CenterEnd).heightIn(min = 48.dp)
+                            .semantics { contentDescription = "Страницы" },
+                        contentPadding = if (compact) PaddingValues(horizontal = 10.dp) else ButtonDefaults.ContentPadding,
+                    ) { Text(model.pages.size.toString(), maxLines = 1) }
+                }
             }
         }
     }

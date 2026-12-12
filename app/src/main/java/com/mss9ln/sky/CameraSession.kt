@@ -378,11 +378,11 @@ private class CameraSession(
             val generation = ++captureGeneration
             ready(false)
             try {
-                val orientation = (lens.orientation + if (lens.isFront) deviceRotation else -deviceRotation) % 360
+                val orientation = (lens.orientation - deviceRotation + 360) % 360
                 val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(reader.surface)
                     configureFocusAndLight()
-                    set(CaptureRequest.JPEG_ORIENTATION, (orientation + 360) % 360)
+                    set(CaptureRequest.JPEG_ORIENTATION, orientation)
                     set(CaptureRequest.JPEG_QUALITY, 92.toByte())
                 }
                 active.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
