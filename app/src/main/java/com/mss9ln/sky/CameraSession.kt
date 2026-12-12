@@ -12,6 +12,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
@@ -212,6 +213,8 @@ private class CameraSession(
     private var capturing = false
     private var captureGeneration = 0
     private var captureTimestamp: Long? = null
+    private var physicalTimestamp: Long? = null
+    private var awaitingPhysicalTimestamp = false
     private var earlyImage: Image? = null
     private val captureTimeout = Runnable(::reportCaptureError)
     private var device: CameraDevice? = null
@@ -371,6 +374,7 @@ private class CameraSession(
             val reader = imageReader ?: return@post
             if (capturing || closed.get()) return@post
             capturing = true
+            awaitingPhysicalTimestamp = lens.physicalId != null
             val generation = ++captureGeneration
             ready(false)
             try {
@@ -387,16 +391,17 @@ private class CameraSession(
                     ) {
                         if (!capturing || closed.get() || generation != captureGeneration) return
                         captureTimestamp = timestamp
-                        val image = earlyImage ?: return
-                        earlyImage = null
-                        acceptImage(image)
+                        tryEarlyImage()
                     }
 
                     override fun onCaptureCompleted(
                         session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult,
                     ) {
+                        if (!capturing || closed.get() || generation != captureGeneration) return
+                        if (captureTimestamp == null) captureTimestamp = result.get(CaptureResult.SENSOR_TIMESTAMP)
+                        markResult(physicalTime(result))
                         // A completed capture result can precede the JPEG encoder's output.
-                        if (capturing && generation == captureGeneration) waitForPhoto()
+                        if (capturing) waitForPhoto()
                     }
 
                     override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
@@ -416,21 +421,58 @@ private class CameraSession(
         if (closed.get() || reader !== imageReader) return
         try {
             val image = reader.acquireNextImage() ?: return
-            if (!capturing || closed.get()) image.close()
-            else if (captureTimestamp == null) {
+            matchImage(image)
+        } catch (_: Exception) {
+            reportCaptureError()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun physicalTime(result: TotalCaptureResult): Long? {
+        val id = lens.physicalId ?: return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return result.physicalCameraResults[id]?.get(CaptureResult.SENSOR_TIMESTAMP)
+    }
+
+    private fun markResult(timestamp: Long?) {
+        physicalTimestamp = timestamp
+        awaitingPhysicalTimestamp = false
+        tryEarlyImage()
+    }
+
+    private fun tryEarlyImage() {
+        val image = earlyImage ?: return
+        earlyImage = null
+        matchImage(image)
+    }
+
+    private fun matchImage(image: Image) {
+        if (!capturing || closed.get()) {
+            image.close()
+            return
+        }
+        val timestamp = try {
+            image.timestamp
+        } catch (_: IllegalStateException) {
+            image.close()
+            reportCaptureError()
+            return
+        }
+        when {
+            timestamp == captureTimestamp || timestamp == physicalTimestamp -> acceptImage(image)
+            captureTimestamp == null || awaitingPhysicalTimestamp -> {
                 // JPEG delivery and capture callbacks are queued independently.
                 earlyImage?.close()
                 earlyImage = image
-            } else acceptImage(image)
-        } catch (_: Exception) {
-            reportCaptureError()
+            }
+            else -> image.close()
         }
     }
 
     private fun acceptImage(image: Image) {
         try {
             image.use {
-                if (closed.get() || image.timestamp != captureTimestamp) return
+                if (closed.get()) return
                 val photo = File.createTempFile("sky-capture-", ".jpg", application.cacheDir)
                 try {
                     val bytes = image.planes[0].buffer
@@ -471,6 +513,8 @@ private class CameraSession(
         handler.removeCallbacks(captureTimeout)
         capturing = false
         captureTimestamp = null
+        physicalTimestamp = null
+        awaitingPhysicalTimestamp = false
         earlyImage?.close()
         earlyImage = null
     }
