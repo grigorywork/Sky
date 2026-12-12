@@ -32,16 +32,17 @@ internal object PageImages {
         checkpoint: () -> Unit = {},
     ): Bitmap {
         checkpoint()
+        val rotateWithExif = page.pdfIndex == null && page.region == Crop.Full && page.bookCurve == null
         var bitmap = page.pdfIndex?.let { index ->
             val descriptor = if (pdfCache == null) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             else PdfPreviews.open(file, pdfCache, checkpoint)
             renderPdf(descriptor, index, edge)
-        } ?: readPhoto(file, edge)
+        } ?: readPhoto(file, edge, if (rotateWithExif) page.turns else 0)
         try {
             checkpoint()
             bitmap = bitmap.cropTo(page.region)
             page.bookCurve?.let { bitmap = bitmap.flattenBook(it) }
-            if (page.turns != 0) {
+            if (page.turns != 0 && !rotateWithExif) {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
@@ -243,7 +244,7 @@ internal object PageImages {
         BitmapFactory.decodeFile(file.path, this)
     }
 
-    private fun readPhoto(file: File, edge: Int): Bitmap {
+    private fun readPhoto(file: File, edge: Int, turns: Int): Bitmap {
         val options = bounds(file)
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
@@ -286,6 +287,7 @@ internal object PageImages {
             }
             ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(-90f)
         }
+        if (turns != 0) transform.postRotate(turns * 90f)
         if (!transform.isIdentity) {
             bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true))
         }
