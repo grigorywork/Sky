@@ -12,6 +12,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -28,6 +29,8 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+private const val CAPTURE_TIMEOUT_MS = 5_000L
 
 internal fun rotationDegrees(rotation: Int): Int = when (rotation) {
     Surface.ROTATION_90 -> 90
@@ -210,6 +213,7 @@ private class CameraSession(
     private var captureGeneration = 0
     private var captureTimestamp: Long? = null
     private var earlyImage: Image? = null
+    private val captureTimeout = Runnable(::reportCaptureError)
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
@@ -388,11 +392,20 @@ private class CameraSession(
                         acceptImage(image)
                     }
 
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult,
+                    ) {
+                        // A completed capture result can precede the JPEG encoder's output.
+                        if (capturing && generation == captureGeneration) waitForPhoto()
+                    }
+
                     override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                        if (capturing && generation == captureGeneration) reportCaptureError()
+                        if (capturing && generation == captureGeneration) {
+                            if (failure.wasImageCaptured()) waitForPhoto() else reportCaptureError()
+                        }
                     }
                 }, handler)
-                handler.postDelayed({ if (capturing && generation == captureGeneration) reportCaptureError() }, 5000)
+                waitForPhoto()
             } catch (_: Exception) {
                 reportCaptureError()
             }
@@ -455,10 +468,16 @@ private class CameraSession(
     }
 
     private fun clearCapture() {
+        handler.removeCallbacks(captureTimeout)
         capturing = false
         captureTimestamp = null
         earlyImage?.close()
         earlyImage = null
+    }
+
+    private fun waitForPhoto() {
+        handler.removeCallbacks(captureTimeout)
+        handler.postDelayed(captureTimeout, CAPTURE_TIMEOUT_MS)
     }
 
     private fun ready(value: Boolean) {
