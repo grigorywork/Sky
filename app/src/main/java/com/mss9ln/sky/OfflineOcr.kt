@@ -11,11 +11,9 @@ import com.tom_roush.pdfbox.util.Matrix
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
-import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import javax.net.ssl.HttpsURLConnection
 
 internal class OcrError(message: String) : IOException(message)
 
@@ -27,13 +25,16 @@ internal class OfflineOcr(private val context: Context) {
         if (!data.isDirectory && !data.mkdirs()) throw OcrError("Модели поиска недоступны")
         for (model in MODELS) {
             checkpoint()
-            val destination = File(data, model.language + ".traineddata")
-            if (destination.isFile && destination.length() <= MODEL_LIMIT && destination.digest() == model.sha256) continue
-            val pending = File.createTempFile(model.language, ".part", data)
+            val name = model.language + ".traineddata"
+            val destination = File(data, name)
+            if (destination.isFile && destination.length() == model.bytes && destination.digest() == model.sha256) continue
+            val pending = File(data, "$name.part")
             try {
-                download(model, pending, checkpoint)
-                if (pending.digest() != model.sha256) throw OcrError("Модель поиска повреждена")
-                Files.move(pending.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                copyModel(name, pending, checkpoint)
+                if (pending.length() != model.bytes || pending.digest() != model.sha256) {
+                    throw OcrError("Модель поиска повреждена")
+                }
+                Files.move(pending.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } finally {
                 pending.delete()
             }
@@ -48,7 +49,7 @@ internal class OfflineOcr(private val context: Context) {
             throw OcrError("Поиск текста недоступен на устройстве")
         }
         try {
-            if (!engine.init(home.path, "rus+eng")) throw OcrError("Загрузите модели поиска в настройках PDF")
+            if (!engine.init(home.path, "rus+eng")) throw OcrError("Модели поиска недоступны")
             engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
             return TextLayer(engine, font)
         } catch (error: Exception) {
@@ -57,31 +58,17 @@ internal class OfflineOcr(private val context: Context) {
         }
     }
 
-    private fun download(model: Model, target: File, checkpoint: () -> Unit) {
-        val connection = URL(MODELS_BASE + model.language + ".traineddata").openConnection() as HttpsURLConnection
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 12_000
-        connection.readTimeout = 20_000
-        try {
-            if (connection.responseCode != 200 || connection.contentLengthLong > MODEL_LIMIT) {
-                throw OcrError("Модель поиска не загрузилась")
-            }
-            connection.inputStream.buffered().use { input ->
-                target.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        checkpoint()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > MODEL_LIMIT) throw OcrError("Модель поиска слишком большая")
-                        output.write(buffer, 0, count)
-                    }
+    private fun copyModel(name: String, target: File, checkpoint: () -> Unit) {
+        context.assets.open("ocr/tessdata/$name").use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkpoint()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
                 }
             }
-        } finally {
-            connection.disconnect()
         }
     }
 
@@ -98,14 +85,12 @@ internal class OfflineOcr(private val context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private data class Model(val language: String, val sha256: String)
+    private data class Model(val language: String, val bytes: Long, val sha256: String)
 
     private companion object {
-        const val MODELS_BASE = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/"
-        const val MODEL_LIMIT = 6L * 1024L * 1024L
         val MODELS = listOf(
-            Model("rus", "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225"),
-            Model("eng", "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"),
+            Model("rus", 3_861_738, "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225"),
+            Model("eng", 4_113_088, "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"),
         )
     }
 }

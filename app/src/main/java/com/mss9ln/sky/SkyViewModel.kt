@@ -435,7 +435,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             preferences.searchPdfText(false)
             return
         }
-        task("Модели поиска не загрузились") {
+        task("Поиск по тексту недоступен") {
             withContext(Dispatchers.IO) {
                 val context = currentCoroutineContext()
                 ocr.prepare(context::ensureActive)
