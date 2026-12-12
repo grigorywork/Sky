@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class DocumentEdgesTest {
     private val width = 112
@@ -31,6 +33,24 @@ class DocumentEdgesTest {
             if (x * x + y * y < 42 * 42) 239 else 58
         }
         assertNull(DocumentEdges.find(circle, width, height))
+    }
+
+    @Test
+    fun aShadowDoesNotTurnAClippedSheetIntoACompleteOutline() {
+        val frameWidth = 144
+        val frameHeight = 224
+        val pixels = IntArray(frameWidth * frameHeight) { index ->
+            val x = index % frameWidth
+            val y = index / frameWidth
+            if (x <= 111 && y in 24..198) {
+                val darkness = ((65 - x) / 11.0).coerceIn(0.0, 1.0)
+                val ink = y % 13 == 0 && y in 37..185 && x in 40..98
+                146 - (darkness * 48).roundToInt() - if (ink) 42 else 0
+            } else {
+                91 + (22 * sin(x * .43 + y * .12)).roundToInt() + (x * 317 + y * 211) % 13 - 6
+            }
+        }
+        assertNull(DocumentEdges.find(pixels, frameWidth, frameHeight))
     }
 
     @Test

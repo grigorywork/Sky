@@ -104,7 +104,8 @@ internal object DocumentEdges {
             val point = corners[(start + i) % corners.size]
             PageCorner(point.x / (width - 1f), point.y / (height - 1f))
         }
-        return runCatching { PageQuad(ordered[0], ordered[1], ordered[2], ordered[3]) }.getOrNull()
+        val shape = runCatching { PageQuad(ordered[0], ordered[1], ordered[2], ordered[3]) }.getOrNull() ?: return null
+        return PageEdgeRefinement(light, width, height).refine(shape)
     }
 
     private fun separation(light: IntArray): Int? {
