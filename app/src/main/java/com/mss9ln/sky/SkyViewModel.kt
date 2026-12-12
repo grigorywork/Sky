@@ -142,8 +142,8 @@ internal class SkyViewModel(
     val preferences = SkyPreferences(application)
     val cloud = CloudUpload(viewModelScope)
 
-    var pendingImport by mutableStateOf(ImportRequest.restore(savedState[IMPORT_REQUEST]))
-        private set
+    private var importQueue by mutableStateOf(ImportRequest.restoreQueue(savedState[IMPORT_REQUEST]))
+    val pendingImport get() = importQueue.firstOrNull()
     var pendingExport by mutableStateOf(ExportRequest.restore(savedState[EXPORT_REQUEST]))
         private set
     var screen by mutableStateOf(
@@ -239,13 +239,17 @@ internal class SkyViewModel(
     fun queueImport(uris: List<Uri>, append: Boolean = false) {
         if (uris.isEmpty()) return
         val request = ImportRequest(uris.distinct(), append)
-        pendingImport = request
-        savedState[IMPORT_REQUEST] = request.save()
+        updateImportQueue(importQueue + request)
     }
 
     fun cancelImport() {
-        pendingImport = null
-        savedState.remove<Bundle>(IMPORT_REQUEST)
+        updateImportQueue(importQueue.drop(1))
+    }
+
+    private fun updateImportQueue(requests: List<ImportRequest>) {
+        importQueue = requests
+        if (requests.isEmpty()) savedState.remove<Bundle>(IMPORT_REQUEST)
+        else savedState[IMPORT_REQUEST] = ImportRequest.saveQueue(requests)
     }
 
     fun import(add: Boolean) {

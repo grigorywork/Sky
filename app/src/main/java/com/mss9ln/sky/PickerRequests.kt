@@ -5,14 +5,23 @@ import android.os.Bundle
 import androidx.core.os.BundleCompat
 
 internal data class ImportRequest(val uris: List<Uri>, val append: Boolean) {
-    fun save() = Bundle().apply {
+    private fun save() = Bundle().apply {
         putParcelableArrayList("uris", ArrayList(uris))
         putBoolean("append", append)
     }
 
     companion object {
-        fun restore(state: Bundle?): ImportRequest? {
-            if (state == null) return null
+        fun saveQueue(requests: List<ImportRequest>) = Bundle().apply {
+            putParcelableArrayList("requests", ArrayList(requests.map(ImportRequest::save)))
+        }
+
+        fun restoreQueue(state: Bundle?): List<ImportRequest> {
+            if (state == null) return emptyList()
+            val requests = BundleCompat.getParcelableArrayList(state, "requests", Bundle::class.java)
+            return requests?.mapNotNull(::restore) ?: listOfNotNull(restore(state))
+        }
+
+        private fun restore(state: Bundle): ImportRequest? {
             val uris = BundleCompat.getParcelableArrayList(state, "uris", Uri::class.java).orEmpty()
             return if (uris.isEmpty()) null else ImportRequest(uris, state.getBoolean("append"))
         }
