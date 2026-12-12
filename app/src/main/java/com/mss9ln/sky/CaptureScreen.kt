@@ -315,7 +315,7 @@ internal fun CaptureScreen(
                 if (model.canSwitchCaptureMode && review?.returnToEditor != true) {
                     Box(Modifier.align(Alignment.CenterStart)) {
                         if (compact) {
-                            SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !model.busy, onOpen)
+                            SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !model.busy, onClick = onOpen)
                         } else {
                             FilledTonalButton(onClick = onOpen, enabled = !model.busy, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text("Открыть")

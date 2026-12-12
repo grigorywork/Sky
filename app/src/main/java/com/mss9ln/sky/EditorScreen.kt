@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -231,7 +232,7 @@ internal fun EditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(actionSpacing, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, model::rotate)
+                        SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, onClick = model::rotate)
                         SkyAction(Icons.Filled.Edit, "Обрезать", enabled) { model.show(SkyScreen.CROP) }
                         Box {
                             SkyAction(painterResource(R.drawable.ic_page_adjust), "Обработка", enabled) { adjustMenu = true }
@@ -265,8 +266,8 @@ internal fun EditorScreen(
                                 }
                             }
                         }
-                        SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, model::showReplacement)
-                        SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, model::remove)
+                        SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, onClick = model::showReplacement)
+                        SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, destructive = true, onClick = model::remove)
                     }
                     Filters(page.filter, enabled, filterColumns, model::filter)
                     PageStrip(model, enabled)
@@ -416,14 +417,14 @@ private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Bool
 private fun Filters(current: PageFilter, enabled: Boolean, columns: Int, onFilter: (PageFilter) -> Unit) {
     FlowRow(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         maxItemsInEachRow = columns,
     ) {
         PageFilter.entries.forEach { filter ->
             val active = current == filter
             val background by animateColorAsState(
-                if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                 tween(140),
                 label = "Filter selection",
             )
@@ -437,7 +438,8 @@ private fun Filters(current: PageFilter, enabled: Boolean, columns: Int, onFilte
             ) {
                 Text(
                     filter.label, style = MaterialTheme.typography.labelMedium,
-                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (active) FontWeight.SemiBold else null,
                     maxLines = 1,
                 )
             }

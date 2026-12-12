@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1765AE),
+    onPrimary = Color.White,
     primaryContainer = Color(0xFFDCEEFF),
     onPrimaryContainer = Color(0xFF06335C),
     secondaryContainer = Color(0xFFDFEBF8),
@@ -52,6 +53,7 @@ private val LightColors = lightColorScheme(
 )
 private val DarkColors = darkColorScheme(
     primary = Color(0xFF9DCEFF),
+    onPrimary = Color(0xFF0A2B48),
     primaryContainer = Color(0xFF123D64),
     onPrimaryContainer = Color(0xFFDBEEFF),
     secondaryContainer = Color(0xFF2A4762),
@@ -61,6 +63,7 @@ private val DarkColors = darkColorScheme(
 )
 private val SkyBlueColors = lightColorScheme(
     primary = Color(0xFF365E87),
+    onPrimary = Color.White,
     primaryContainer = Color(0xFFC9E4FA),
     onPrimaryContainer = Color(0xFF183D5B),
     secondaryContainer = Color(0xFFD8EAF8),
