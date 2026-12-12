@@ -27,21 +27,25 @@ internal class OfflineOcr(private val context: Context) {
             checkpoint()
             val name = model.language + ".traineddata"
             val destination = File(data, name)
-            if (destination.isFile && destination.length() == model.bytes && destination.digest() == model.sha256) continue
+            if (destination.isFile && destination.canRead() && destination.length() == model.bytes &&
+                destination.digest(checkpoint) == model.sha256
+            ) continue
             val pending = File(data, "$name.part")
             try {
                 copyModel(name, pending, checkpoint)
-                if (pending.length() != model.bytes || pending.digest() != model.sha256) {
+                if (pending.length() != model.bytes || pending.digest(checkpoint) != model.sha256) {
                     throw OcrError("Модель поиска повреждена")
                 }
-                Files.move(pending.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                Files.move(pending.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } finally {
                 pending.delete()
             }
         }
     }
 
-    fun open(pdf: PDDocument): TextLayer {
+    fun open(pdf: PDDocument, checkpoint: () -> Unit = {}): TextLayer {
+        prepare(checkpoint)
+        checkpoint()
         val font = context.assets.open("ocr/DejaVuSans.ttf").use { PDType0Font.load(pdf, it, true) }
         val engine = try {
             TessBaseAPI()
@@ -50,6 +54,7 @@ internal class OfflineOcr(private val context: Context) {
         }
         try {
             if (!engine.init(home.path, "rus+eng")) throw OcrError("Модели поиска недоступны")
+            checkpoint()
             engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
             return TextLayer(engine, font)
         } catch (error: Exception) {
@@ -72,11 +77,12 @@ internal class OfflineOcr(private val context: Context) {
         }
     }
 
-    private fun File.digest(): String {
+    private fun File.digest(checkpoint: () -> Unit): String {
         val digest = MessageDigest.getInstance("SHA-256")
         inputStream().buffered().use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
+                checkpoint()
                 val count = input.read(buffer)
                 if (count < 0) break
                 digest.update(buffer, 0, count)
