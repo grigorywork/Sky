@@ -22,11 +22,50 @@ fi
 metadata=$("$tools/aapt" dump badging "$apk")
 if ! grep -Eq "^package: name='com\.mss9ln\.sky'( |$)" <<<"$metadata" ||
    ! grep -Fxq "application-label:'Sky'" <<<"$metadata" ||
-   ! grep -Eq "^launchable-activity: name='com\.mss9ln\.sky\.LauncherEagle'( |$)" <<<"$metadata" ||
    grep -Eq '^application-debuggable( |$)' <<<"$metadata"; then
-    printf 'Sky: unexpected APK identity, launcher metadata, or debuggable build.\n' >&2
+    printf 'Sky: unexpected APK identity or debuggable build.\n' >&2
     exit 1
 fi
+
+# AAPT badging omits aliases, so read the installed launcher entries from the manifest.
+manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
+if ! awk '
+    function record() {
+        if (alias && icon && exported && target && main && launcher) {
+            state[alias] = disabled ? "disabled" : "enabled"
+        }
+    }
+    $1 == "E:" {
+        indent = index($0, "E:")
+        if (depth && indent <= depth) {
+            record()
+            depth = 0
+        }
+        if ($2 == "activity-alias") {
+            depth = indent
+            alias = icon = exported = target = main = launcher = disabled = 0
+        }
+    }
+    depth && /android:name\(.*\)="com\.mss9ln\.sky\.Launcher(Eagle|Book)"/ {
+        split($0, quoted, "\"")
+        alias = quoted[2]
+    }
+    depth && /android:icon\(.*\)=@0x/ { icon = 1 }
+    depth && /android:exported\(.*\)0xffffffff$/ { exported = 1 }
+    depth && /android:enabled\(.*\)0x0$/ { disabled = 1 }
+    depth && /android:targetActivity\(.*\)="com\.mss9ln\.sky\.MainActivity"/ { target = 1 }
+    depth && /android:name\(.*\)="android\.intent\.action\.MAIN"/ { main = 1 }
+    depth && /android:name\(.*\)="android\.intent\.category\.LAUNCHER"/ { launcher = 1 }
+    END {
+        if (depth) record()
+        exit !(state["com.mss9ln.sky.LauncherEagle"] == "enabled" &&
+               state["com.mss9ln.sky.LauncherBook"] == "disabled")
+    }
+' <<<"$manifest"; then
+    printf 'Sky: unexpected launcher metadata.\n' >&2
+    exit 1
+fi
+
 printf '%s\n' "$report"
 awk '/^package:|^sdkVersion:|^targetSdkVersion:|^application-label:/' <<<"$metadata"
 printf 'APK: %s\n' "$apk"

@@ -46,14 +46,40 @@ cat > "$tools/aapt" <<'STUB'
 set -eu
 test_case=$(< "$3")
 package=com.mss9ln.sky
-launcher="$package.LauncherEagle"
+if [[ "$2" == xmltree ]]; then
+    if [[ "$test_case" != wrong-launcher ]]; then
+        cat <<'TREE'
+      E: activity-alias
+        A: android:icon(0x01010002)=@0x7f0c0000
+        A: android:name(0x01010003)="com.mss9ln.sky.LauncherBook"
+        A: android:enabled(0x0101000e)=(type 0x12)0x0
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        A: android:targetActivity(0x01010202)="com.mss9ln.sky.MainActivity"
+        E: intent-filter
+          E: action
+            A: android:name(0x01010003)="android.intent.action.MAIN"
+          E: category
+            A: android:name(0x01010003)="android.intent.category.LAUNCHER"
+      E: activity-alias
+        A: android:icon(0x01010002)=@0x7f0c0001
+        A: android:name(0x01010003)="com.mss9ln.sky.LauncherEagle"
+        A: android:exported(0x01010010)=(type 0x12)0xffffffff
+        A: android:targetActivity(0x01010202)="com.mss9ln.sky.MainActivity"
+        E: intent-filter
+          E: action
+            A: android:name(0x01010003)="android.intent.action.MAIN"
+          E: category
+            A: android:name(0x01010003)="android.intent.category.LAUNCHER"
+TREE
+    fi
+    exit 0
+fi
 case "$test_case" in
     wrong-package) package=com.example.sky ;;
-    wrong-launcher) launcher='' ;;
     debuggable) printf 'application-debuggable\n' ;;
 esac
 printf "package: name='%s' versionCode='1'\n" "$package"
-printf "application-label:'Sky'\nlaunchable-activity: name='%s'\n" "$launcher"
+printf "application-label:'Sky'\n"
 STUB
 chmod +x -- "$SKY_GRADLE" "$tools/apksigner" "$tools/aapt"
 
