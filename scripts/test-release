@@ -46,7 +46,7 @@ cat > "$tools/aapt" <<'STUB'
 set -eu
 test_case=$(< "$3")
 package=com.mss9ln.sky
-launcher="$package.MainActivity"
+launcher="$package.LauncherEagle"
 case "$test_case" in
     wrong-package) package=com.example.sky ;;
     wrong-launcher) launcher='' ;;

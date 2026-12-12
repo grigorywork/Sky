@@ -3,7 +3,6 @@
     <string name="about">О приложении</string>
     <string name="author">MSS9LN</string>
     <string name="done">Готово</string>
-    <color name="icon_background">#2386E8</color>
     <style name="Theme.Sky" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F3F8FD</item>
         <item name="android:windowLightStatusBar">true</item>

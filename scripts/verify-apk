@@ -22,7 +22,7 @@ fi
 metadata=$("$tools/aapt" dump badging "$apk")
 if ! grep -Eq "^package: name='com\.mss9ln\.sky'( |$)" <<<"$metadata" ||
    ! grep -Fxq "application-label:'Sky'" <<<"$metadata" ||
-   ! grep -Eq "^launchable-activity: name='com\.mss9ln\.sky\.MainActivity'( |$)" <<<"$metadata" ||
+   ! grep -Eq "^launchable-activity: name='com\.mss9ln\.sky\.LauncherEagle'( |$)" <<<"$metadata" ||
    grep -Eq '^application-debuggable( |$)' <<<"$metadata"; then
     printf 'Sky: unexpected APK identity, launcher metadata, or debuggable build.\n' >&2
     exit 1

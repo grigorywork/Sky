@@ -285,6 +285,7 @@ private fun SkyDestination(
             } ?: "Основная",
             onBack = { model.show(model.settingsBack) },
             onLenses = { model.show(SkyScreen.CAMERA); onLensSheet(true) },
+            onMessage = model::showMessage,
         )
     }
 }
