@@ -236,11 +236,13 @@ internal fun CaptureScreen(
                 }
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 66.dp)) {
-                FilledTonalButton(
-                    onClick = onOpen, enabled = !model.busy,
-                    modifier = Modifier.align(Alignment.CenterStart).heightIn(min = 48.dp),
-                ) {
-                    Text("Открыть")
+                if (model.canSwitchCaptureMode && review?.returnToEditor != true) {
+                    FilledTonalButton(
+                        onClick = onOpen, enabled = !model.busy,
+                        modifier = Modifier.align(Alignment.CenterStart).heightIn(min = 48.dp),
+                    ) {
+                        Text("Открыть")
+                    }
                 }
                 Box(Modifier.align(Alignment.Center)) {
                     Shutter(cameraReady) {

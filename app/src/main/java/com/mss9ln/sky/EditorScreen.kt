@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,11 +39,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,6 +64,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -97,14 +102,15 @@ internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>
 internal fun EditorScreen(
     model: SkyViewModel,
     onOpen: () -> Unit,
+    onAppend: () -> Unit,
     onPdf: () -> Unit,
     onImages: (ExportFormat, Boolean) -> Unit,
-    onShare: (ShareDestination) -> Unit,
+    onShare: () -> Unit,
     onCloud: (CloudService) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    var destinations by remember { mutableStateOf(false) }
-    var imageFormat by remember { mutableStateOf<ExportFormat?>(null) }
+    var addMenu by remember { mutableStateOf(false) }
+    var imagesOpen by remember { mutableStateOf(false) }
     var paperMenu by remember { mutableStateOf(false) }
     val page = model.current
     val enabled = !model.busy && model.pendingExport == null
@@ -123,7 +129,23 @@ internal fun EditorScreen(
             ) {
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
                 Text("Страницы", style = MaterialTheme.typography.titleLarge)
-                SkyAction(Icons.Filled.Add, "Добавить страницу", enabled, model::showAddPage)
+                if (page == null) {
+                    Spacer(Modifier.size(48.dp))
+                } else {
+                    Box {
+                        SkyAction(Icons.Filled.Add, "Добавить страницу", enabled) { addMenu = true }
+                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                            DropdownMenuItem(text = { Text("Снять") }, onClick = {
+                                addMenu = false
+                                model.showAddPage()
+                            })
+                            DropdownMenuItem(text = { Text("Фото или PDF") }, onClick = {
+                                addMenu = false
+                                onAppend()
+                            })
+                        }
+                    }
+                }
             }
             if (page == null) {
                 Box(
@@ -140,6 +162,14 @@ internal fun EditorScreen(
                         .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     PreviewImage(model.source(page), page, 960, Modifier.fillMaxSize().padding(8.dp))
+                    FilledTonalButton(
+                        onClick = { paperMenu = true },
+                        enabled = enabled,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp)
+                            .heightIn(min = 48.dp).semantics { contentDescription = "Формат страницы" },
+                    ) {
+                        Text(page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла")
+                    }
                     if (page.pdfIndex != null && !page.preservesPdf) {
                         Text(
                             "PDF → изображение",
@@ -152,6 +182,7 @@ internal fun EditorScreen(
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                     SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, model::rotate)
                     SkyAction(Icons.Filled.Edit, "Обрезать", enabled) { model.show(SkyScreen.CROP) }
+                    SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, model::showReplacement)
                     SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, model::remove)
                 }
                 Filters(page.filter, enabled, model::filter)
@@ -164,6 +195,9 @@ internal fun EditorScreen(
                     Button(onClick = onPdf, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Сохранить PDF")
                     }
+                    SkyAction(painterResource(R.drawable.ic_export_images), "Экспорт изображений", enabled) {
+                        imagesOpen = true
+                    }
                     Box {
                         SkyAction(Icons.Filled.MoreVert, "Ещё", enabled) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -171,15 +205,10 @@ internal fun EditorScreen(
                                 menu = false
                                 action()
                             }
-                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item { destinations = true } })
                             CloudService.entries.forEach { service ->
                                 DropdownMenuItem(text = { Text(service.title) }, onClick = { item { onCloud(service) } })
                             }
-                            DropdownMenuItem(text = { Text("Формат страницы") }, onClick = { item { paperMenu = true } })
-                            DropdownMenuItem(text = { Text("PNG") }, onClick = { item { imageFormat = ExportFormat.PNG } })
-                            DropdownMenuItem(text = { Text("JPEG") }, onClick = { item { imageFormat = ExportFormat.JPEG } })
-                            DropdownMenuItem(text = { Text("Переснять") }, onClick = { item(model::showReplacement) })
-                            DropdownMenuItem(text = { Text("Открыть файл") }, onClick = { item(onOpen) })
+                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item(onShare) })
                         }
                     }
                 }
@@ -200,38 +229,46 @@ internal fun EditorScreen(
         )
     }
 
-    if (destinations) {
-        AlertDialog(
-            onDismissRequest = { destinations = false },
-            title = { Text("Поделиться PDF") },
-            text = {
-                Column {
-                    ShareDestination.entries.forEach { target ->
-                        TextButton(
-                            onClick = { destinations = false; onShare(target) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) { Text(target.label) }
+    if (imagesOpen) {
+        ImageExportDialog(onDismiss = { imagesOpen = false }) { format, all ->
+            imagesOpen = false
+            onImages(format, all)
+        }
+    }
+}
+
+@Composable
+private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Boolean) -> Unit) {
+    var format by remember { mutableStateOf(ExportFormat.PNG) }
+    var all by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Экспорт изображений") },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(ExportFormat.PNG, ExportFormat.JPEG).forEach { choice ->
+                        FilterChip(
+                            selected = choice == format, onClick = { format = choice },
+                            label = { Text(choice.label) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        )
                     }
                 }
-            },
-            confirmButton = {},
-        )
-    }
-
-    imageFormat?.let { format ->
-        AlertDialog(
-            onDismissRequest = { imageFormat = null },
-            title = { Text(format.label) },
-            confirmButton = {
-                TextButton(onClick = { imageFormat = null; onImages(format, false) }) {
-                    Text("Эта страница")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = !all, onClick = { all = false }, label = { Text("Эта страница") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    )
+                    FilterChip(
+                        selected = all, onClick = { all = true }, label = { Text("Все страницы") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { imageFormat = null; onImages(format, true) }) { Text("Все страницы") }
-            },
-        )
-    }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(format, all) }) { Text("Сохранить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable
@@ -265,11 +302,21 @@ private fun Filters(current: PageFilter, enabled: Boolean, onFilter: (PageFilter
 @Composable
 private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
     val index = model.pages.indexOfFirst { it.id == model.selection }
+    val strip = rememberLazyListState()
+    LaunchedEffect(index) {
+        if (index >= 0 && strip.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+            strip.animateScrollToItem(index)
+        }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "Переместить влево", enabled && index > 0) {
             model.current?.let { model.move(it.id, -1) }
         }
-        LazyRow(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        LazyRow(
+            Modifier.weight(1f).padding(horizontal = 4.dp),
+            state = strip,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
             itemsIndexed(model.pages, key = { _, page -> page.id }) { position, page ->
                 val selected = model.selection == page.id
                 val move by rememberUpdatedState<(Int) -> Unit>({ model.move(page.id, it) })

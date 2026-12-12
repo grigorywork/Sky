@@ -74,9 +74,8 @@ internal class SkyPreferences(application: Application) {
     }
 }
 
-internal data class ImportRequest(val uris: List<Uri>)
+internal data class ImportRequest(val uris: List<Uri>, val append: Boolean)
 internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>, val options: ExportOptions)
-internal data class PreparedShare(val uri: Uri, val destination: ShareDestination)
 internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
 internal class SkyViewModel(private val application: Application) : AndroidViewModel(application) {
@@ -99,7 +98,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    var preparedShare by mutableStateOf<PreparedShare?>(null)
+    var preparedShare by mutableStateOf<Uri?>(null)
         private set
     var captureReview by mutableStateOf<CaptureReview?>(null)
         private set
@@ -163,8 +162,8 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         queueImport(uris)
     }
 
-    fun queueImport(uris: List<Uri>) {
-        if (uris.isNotEmpty()) pendingImport = ImportRequest(uris.distinct())
+    fun queueImport(uris: List<Uri>, append: Boolean = false) {
+        if (uris.isNotEmpty()) pendingImport = ImportRequest(uris.distinct(), append)
     }
 
     fun cancelImport() {
@@ -288,14 +287,13 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
     }
 
-    fun share(destination: ShareDestination) {
+    fun share() {
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
         val options = preferences.exportOptions
         task("PDF не подготовлен") {
             val file = withContext(Dispatchers.IO) { exporter.share(selected, options) }
-            val uri = FileProvider.getUriForFile(application, application.packageName + ".files", file)
-            preparedShare = PreparedShare(uri, destination)
+            preparedShare = FileProvider.getUriForFile(application, application.packageName + ".files", file)
         }
     }
 

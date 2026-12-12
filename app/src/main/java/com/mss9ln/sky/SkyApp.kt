@@ -1,7 +1,6 @@
 package com.mss9ln.sky
 
 import android.content.ActivityNotFoundException
-import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -13,10 +12,8 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
@@ -88,7 +85,6 @@ internal fun SkyApp(model: SkyViewModel) {
     }
     val snackbar = remember { SnackbarHostState() }
     var lensSheet by rememberSaveable { mutableStateOf(false) }
-    var emailChoices by remember { mutableStateOf<List<Pair<String, Intent>>>(emptyList()) }
 
     LaunchedEffect(isDark, model.screen) {
         val transparent = android.graphics.Color.TRANSPARENT
@@ -102,6 +98,9 @@ internal fun SkyApp(model: SkyViewModel) {
 
     val openFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         model.queueImport(it)
+    }
+    val appendFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        model.queueImport(it, append = true)
     }
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.PDF.mime)) {
         model.finishExport(it)
@@ -144,26 +143,11 @@ internal fun SkyApp(model: SkyViewModel) {
         if (model.message == message) model.clearMessage()
     }
     LaunchedEffect(model.preparedShare) {
-        val share = model.preparedShare ?: return@LaunchedEffect
+        val uri = model.preparedShare ?: return@LaunchedEffect
         try {
-            if (share.destination == ShareDestination.EMAIL) {
-                val targets = emailTargets(context, share.uri)
-                when (targets.size) {
-                    0 -> model.showMessage("Почтовое приложение не найдено")
-                    1 -> context.startActivity(targets.single().second)
-                    else -> emailChoices = targets
-                }
-            } else {
-                openShare(context, share)
-            }
+            openPdfShare(context, uri)
         } catch (_: ActivityNotFoundException) {
-            val label = when (share.destination) {
-                ShareDestination.TELEGRAM -> "Telegram недоступен"
-                ShareDestination.MAX -> "MAX недоступен"
-                ShareDestination.EMAIL -> "Почтовое приложение недоступно"
-                ShareDestination.OTHER -> "Нет приложения для отправки"
-            }
-            model.showMessage(label)
+            model.showMessage("Нет приложения для отправки")
         } finally {
             model.clearShare()
         }
@@ -198,6 +182,7 @@ internal fun SkyApp(model: SkyViewModel) {
                             onLensSheet = { lensSheet = it },
                             cameraControls = { entry.value },
                             onOpen = { openFiles.launch(arrayOf("image/*", "application/pdf")) },
+                            onAppend = { appendFiles.launch(arrayOf("image/*", "application/pdf")) },
                             onPdf = exportPdf,
                             onImages = exportImages,
                         )
@@ -218,34 +203,10 @@ internal fun SkyApp(model: SkyViewModel) {
 
         model.cloud.panel?.let { CloudDialogs(model.cloud, it) }
 
-        if (emailChoices.isNotEmpty()) {
-            AlertDialog(
-                onDismissRequest = { emailChoices = emptyList() },
-                title = { Text("Почта") },
-                text = {
-                    Column {
-                        emailChoices.forEach { (label, intent) ->
-                            TextButton(
-                                onClick = {
-                                    emailChoices = emptyList()
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (_: ActivityNotFoundException) {
-                                        model.showMessage("Почтовое приложение недоступно")
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { Text(label) }
-                        }
-                    }
-                },
-                confirmButton = {},
-            )
-        }
-
-        if (model.pendingImport != null && !model.busy && model.pendingExport == null && model.cloud.panel == null) {
-            if (model.pages.isEmpty()) {
-                LaunchedEffect(model.pendingImport) { model.import(add = false) }
+        val pendingImport = model.pendingImport
+        if (pendingImport != null && !model.busy && model.pendingExport == null && model.cloud.panel == null) {
+            if (pendingImport.append || model.pages.isEmpty()) {
+                LaunchedEffect(pendingImport) { model.import(add = pendingImport.append) }
             } else {
                 AlertDialog(
                     onDismissRequest = model::cancelImport,
@@ -267,6 +228,7 @@ private fun SkyDestination(
     onLensSheet: (Boolean) -> Unit,
     cameraControls: () -> Float,
     onOpen: () -> Unit,
+    onAppend: () -> Unit,
     onPdf: () -> Unit,
     onImages: (ExportFormat, Boolean) -> Unit,
 ) {
@@ -276,12 +238,13 @@ private fun SkyDestination(
             model = model,
             lensSheet = lensSheet,
             onLensSheet = onLensSheet,
-            onOpen = onOpen,
+            onOpen = if (model.cameraBack && model.canSwitchCaptureMode) onAppend else onOpen,
             controlsProgress = cameraControls,
         )
         SkyScreen.EDITOR -> EditorScreen(
             model = model,
             onOpen = onOpen,
+            onAppend = onAppend,
             onPdf = onPdf,
             onImages = onImages,
             onShare = model::share,
