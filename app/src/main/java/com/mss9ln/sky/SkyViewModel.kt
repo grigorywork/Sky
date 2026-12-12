@@ -19,7 +19,7 @@ import java.io.File
 
 internal enum class SkyScreen { CAMERA, EDITOR, CROP, SETTINGS }
 internal enum class Appearance(val title: String) {
-    SYSTEM("Системная"), LIGHT("Светлая"), DARK("Тёмная"),
+    SYSTEM("Системная"), LIGHT("Светлая"), DARK("Тёмная"), SKY_BLUE("Голубая"),
 }
 
 internal class SkyPreferences(application: Application) {

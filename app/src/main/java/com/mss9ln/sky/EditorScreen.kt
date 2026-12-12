@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -39,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -190,25 +188,15 @@ internal fun EditorScreen(
     }
 
     if (paperMenu && page != null) {
-        AlertDialog(
-            onDismissRequest = { paperMenu = false },
-            title = { Text("Формат страницы") },
-            text = {
-                val default = if (page.pdfIndex == null) "По умолчанию · " + model.preferences.paperSize.name else "Из файла"
-                Column(Modifier.heightIn(max = 336.dp).verticalScroll(rememberScrollState())) {
-                    (listOf(null) + PaperSize.entries).forEach { size ->
-                        DropdownMenuItem(
-                            text = { Text(size?.name ?: default) },
-                            trailingIcon = { if (size == page.paperSize) Icon(Icons.Filled.Check, "Выбран") },
-                            onClick = {
-                                paperMenu = false
-                                model.paperSize(size)
-                            },
-                        )
-                    }
-                }
+        PaperSizeDialog(
+            file = model.source(page),
+            page = page,
+            defaultSize = model.preferences.paperSize,
+            onDismiss = { paperMenu = false },
+            onDone = { size ->
+                paperMenu = false
+                model.paperSize(size)
             },
-            confirmButton = {},
         )
     }
 

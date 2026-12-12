@@ -64,7 +64,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     fun clearCache(): Boolean {
         val exports = listOf(SHARED, CLOUD).flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
         val staging = cacheDir.listFiles().orEmpty().filter {
-            it.name.startsWith(EXPORT_TEMP) || it.name.startsWith("sky-capture-")
+            it.name.startsWith(EXPORT_TEMP) || it.name.startsWith("sky-capture-") ||
+                (it.name.startsWith("PDFBox") && it.extension == "tmp")
         }
         var removed = false
         var failed = false
@@ -95,10 +96,14 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         PDDocument(scratchMemory()).use { output ->
             OriginalPdf(output).use { original ->
                 for (page in pages) {
-                    if (page.preservesPdf) original.copyPage(store.source(page), page)
+                    val source = store.source(page)
+                    if (page.preservesPdf) original.copyPage(source, page)
                     else {
+                        val inherited = if (page.pdfIndex != null && page.paperSize == null) {
+                            original.dimensions(source, page)
+                        } else null
                         original.close()
-                        writeBitmapPage(output, page, options)
+                        writeBitmapPage(output, page, options, inherited)
                     }
                 }
             }
@@ -113,20 +118,34 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         private var source: File? = null
         private var cloner: PDFCloneUtility? = null
 
-        fun copyPage(file: File, edit: Page) {
+        private fun readPage(file: File, edit: Page): PDPage {
             if (source != file) {
                 close()
                 document = PDDocument.load(file, scratchMemory())
                 source = file
                 cloner = PDFCloneUtility(output)
             }
-            val page = requireNotNull(document).getPage(requireNotNull(edit.pdfIndex))
+            return requireNotNull(document).getPage(requireNotNull(edit.pdfIndex))
+        }
+
+        fun dimensions(file: File, edit: Page): PaperBounds {
+            val page = readPage(file, edit)
+            val box = page.cropBox
+            val width = box.width * page.userUnit
+            val height = box.height * page.userUnit
+            val rotation = page.rotation + edit.turns * 90
+            return if (rotation % 180 == 0) PaperBounds(width, height) else PaperBounds(height, width)
+        }
+
+        fun copyPage(file: File, edit: Page) {
+            val page = readPage(file, edit)
             val crop = page.cropBox
             val bounds = edit.paperSize?.points(crop.width > crop.height)
             val target = bounds?.let { PDRectangle(it.width, it.height) }
             val content = PDPage(target ?: page.mediaBox).apply {
                 cropBox = target ?: crop
                 rotation = ((page.rotation + edit.turns * 90) % 360 + 360) % 360
+                if (target == null && page.userUnit != 1f) userUnit = page.userUnit
                 setContents(page.contentStreams.asSequence().toList())
             }
             val imported = output.importPage(content)
@@ -154,16 +173,10 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    private fun writeBitmapPage(output: PDDocument, source: Page, options: ExportOptions) {
+    private fun writeBitmapPage(output: PDDocument, source: Page, options: ExportOptions, inherited: PaperBounds?) {
         val image = PageImages.render(store.source(source), source, options.edge, applyFilter = true)
         try {
-            val paper = source.paperSize ?: options.paperSize.takeIf { source.pdfIndex == null }
-            val bounds = if (paper != null) {
-                paper.points(image.width > image.height)
-            } else {
-                val scale = 842f / maxOf(image.width, image.height)
-                PaperBounds(image.width * scale, image.height * scale)
-            }
+            val bounds = inherited ?: (source.paperSize ?: options.paperSize).points(image.width > image.height)
             val fit = bounds.fit(image.width.toFloat(), image.height.toFloat())
             val page = PDPage(PDRectangle(bounds.width, bounds.height))
             output.addPage(page)

@@ -1,6 +1,6 @@
 package com.mss9ln.sky
 
-internal enum class PaperSize(private val widthMm: Int, private val heightMm: Int) {
+internal enum class PaperSize(val widthMm: Int, val heightMm: Int) {
     A5(148, 210),
     A4(210, 297),
     A3(297, 420),

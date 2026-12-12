@@ -62,13 +62,28 @@ private val DarkColors = darkColorScheme(
     surface = Color(0xFF122132),
     surfaceVariant = Color(0xFF263B50),
 )
+private val SkyBlueColors = lightColorScheme(
+    primary = Color(0xFF365E87),
+    primaryContainer = Color(0xFFC9E4FA),
+    onPrimaryContainer = Color(0xFF183D5B),
+    secondaryContainer = Color(0xFFD8EAF8),
+    onSecondaryContainer = Color(0xFF2C4965),
+    background = Color(0xFFEAF4FC),
+    onBackground = Color(0xFF172E42),
+    surface = Color(0xFFEAF4FC),
+    onSurface = Color(0xFF172E42),
+    surfaceVariant = Color(0xFFDCEBF7),
+    onSurfaceVariant = Color(0xFF344E64),
+    surfaceContainer = Color(0xFFE2F0FA),
+    surfaceContainerHigh = Color(0xFFD9EAF8),
+)
 
 @Composable
 internal fun SkyApp(model: SkyViewModel) {
     val context = LocalContext.current
     val isDark = when (model.preferences.appearance) {
         Appearance.SYSTEM -> isSystemInDarkTheme()
-        Appearance.LIGHT -> false
+        Appearance.LIGHT, Appearance.SKY_BLUE -> false
         Appearance.DARK -> true
     }
     val snackbar = remember { SnackbarHostState() }
@@ -154,7 +169,12 @@ internal fun SkyApp(model: SkyViewModel) {
         }
     }
 
-    MaterialTheme(colorScheme = if (isDark) DarkColors else LightColors) {
+    val colors = when {
+        model.preferences.appearance == Appearance.SKY_BLUE -> SkyBlueColors
+        isDark -> DarkColors
+        else -> LightColors
+    }
+    MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 val destination = model.screen
