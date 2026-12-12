@@ -38,6 +38,7 @@ internal data class ExportRequest(val format: ExportFormat, val pageId: String?,
         putInt("edge", options.edge)
         putString("paper", options.paperSize.name)
         putBoolean("searchable", options.searchable)
+        putBoolean("numbered", options.numbered)
         putString("draft", draftId)
     }
 
@@ -48,7 +49,8 @@ internal data class ExportRequest(val format: ExportFormat, val pageId: String?,
             val paper = PaperSize.stored(state.getString("paper")) ?: return null
             val edge = state.getInt("edge").takeIf { it > 0 } ?: return null
             return ExportRequest(
-                format, state.getString("page"), ExportOptions(edge, paper, state.getBoolean("searchable")),
+                format, state.getString("page"),
+                ExportOptions(edge, paper, state.getBoolean("searchable"), state.getBoolean("numbered")),
                 state.getString("draft") ?: DraftLibrary.FIRST,
             )
         }

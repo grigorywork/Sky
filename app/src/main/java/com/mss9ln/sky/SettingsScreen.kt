@@ -121,6 +121,9 @@ internal fun SettingsScreen(
             Setting("Поиск по тексту", enabled = canClearCache, onClick = onToggleOcr) {
                 Switch(checked = preferences.searchablePdf, onCheckedChange = null)
             }
+            Setting("Номера страниц", onClick = preferences::togglePageNumbers) {
+                Switch(checked = preferences.pageNumbers, onCheckedChange = null)
+            }
         }
         SettingsGroup("Внешний вид", open, { open = it }) {
             Box {

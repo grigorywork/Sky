@@ -66,9 +66,11 @@ internal class SkyPreferences(application: Application) {
         private set
     var searchablePdf by mutableStateOf(saved.getBoolean("searchablePdf", false))
         private set
+    var pageNumbers by mutableStateOf(saved.getBoolean("pageNumbers", false))
+        private set
 
     val edge get() = if (quality) 2200 else 1500
-    val exportOptions get() = ExportOptions(edge, paperSize, searchablePdf)
+    val exportOptions get() = ExportOptions(edge, paperSize, searchablePdf, pageNumbers)
 
     fun toggleGuides() {
         guides = !guides
@@ -133,6 +135,11 @@ internal class SkyPreferences(application: Application) {
     fun searchPdfText(value: Boolean) {
         searchablePdf = value
         saved.edit().putBoolean("searchablePdf", value).apply()
+    }
+
+    fun togglePageNumbers() {
+        pageNumbers = !pageNumbers
+        saved.edit().putBoolean("pageNumbers", pageNumbers).apply()
     }
 }
 

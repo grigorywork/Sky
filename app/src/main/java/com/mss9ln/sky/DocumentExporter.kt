@@ -39,7 +39,12 @@ internal enum class ExportFormat(val extension: String, val mime: String, val la
     JPEG("jpg", "image/jpeg", "JPEG"),
 }
 
-internal data class ExportOptions(val edge: Int, val paperSize: PaperSize, val searchable: Boolean)
+internal data class ExportOptions(
+    val edge: Int,
+    val paperSize: PaperSize,
+    val searchable: Boolean,
+    val numbered: Boolean = false,
+)
 
 internal class ExportConflict : IOException("Файл изменён")
 
@@ -191,14 +196,14 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             var textLayer: TextLayer? = null
             try {
                 OriginalPdf(output, nativePages).use { original ->
-                    for (page in pages) {
+                    for ((index, page) in pages.withIndex()) {
                         checkpoint()
                         val source = store.source(page)
                         val native = page.preservesPdf
                         val layer = if (options.searchable && (!native || !original.hasText(source, page, checkpoint))) {
                             textLayer ?: ocr.open(output, checkpoint).also { textLayer = it }
                         } else null
-                        if (native) {
+                        val exported = if (native) {
                             original.copyPage(source, page, options.edge, layer, checkpoint)
                         } else {
                             val inherited = if (page.pdfIndex != null && page.paperSize == null) {
@@ -207,6 +212,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                             original.close()
                             writeBitmapPage(output, page, options, inherited, layer, checkpoint)
                         }
+                        if (options.numbered) writePdfPageNumber(output, exported, index + 1)
                     }
                 }
                 checkpoint()
@@ -280,7 +286,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             return indexes[requireNotNull(edit.pdfIndex)]
         }
 
-        fun copyPage(file: File, edit: Page, edge: Int, text: TextLayer?, checkpoint: () -> Unit) {
+        fun copyPage(file: File, edit: Page, edge: Int, text: TextLayer?, checkpoint: () -> Unit): PDPage {
             val page = readPage(file, edit)
             if (bakedPages.add(requireNotNull(edit.pdfIndex))) bakePdfAppearances(requireNotNull(document), page)
             copyLayers()
@@ -325,6 +331,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 }
             }
             writePageMarks(output, imported, edit.marks, nativeBounds, x, y)
+            return imported
         }
 
         private fun copyLayers() {
@@ -408,7 +415,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         inherited: PaperBounds?,
         textLayer: TextLayer?,
         checkpoint: () -> Unit,
-    ) {
+    ): PDPage {
         val image = PageImages.render(
             store.source(source), source, options.edge,
             applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint,
@@ -423,6 +430,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 stream.drawImage(jpeg, fit.x, fit.y, image.width * fit.scale, image.height * fit.scale)
                 textLayer?.write(stream, image, fit)
             }
+            return page
         } finally {
             image.recycle()
         }
