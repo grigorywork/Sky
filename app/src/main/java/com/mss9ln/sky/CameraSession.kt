@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
@@ -32,6 +33,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val CAPTURE_TIMEOUT_MS = 5_000L
+private val CAMERA_RETRY_DELAYS_MS = longArrayOf(500, 1_500, 3_000, 6_000)
+
+private fun CameraAccessException.canReconnect(): Boolean = when (reason) {
+    CameraAccessException.CAMERA_DISCONNECTED, CameraAccessException.CAMERA_ERROR,
+    CameraAccessException.CAMERA_IN_USE, CameraAccessException.MAX_CAMERAS_IN_USE -> true
+    else -> false
+}
 
 internal fun rotationDegrees(rotation: Int): Int = when (rotation) {
     Surface.ROTATION_90 -> 90
@@ -53,6 +61,10 @@ internal class CameraPreview(
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var running = false
     private var worker: CameraSession? = null
+    private var retries = 0
+    private val reconnect = Runnable {
+        if (running && isAvailable) surfaceTexture?.let(::start)
+    }
 
     init {
         surfaceTextureListener = this
@@ -108,25 +120,45 @@ internal class CameraPreview(
         fun currentView() = owner.get()?.takeIf { it.worker === next }
         next = CameraSession(
             context.applicationContext as Application, lens, texture,
-            onReady = { currentView()?.onReady?.invoke(it) },
+            onReady = { ready ->
+                currentView()?.let { view ->
+                    if (ready) view.retries = 0
+                    view.onReady(ready)
+                }
+            },
             onError = { currentView()?.onError?.invoke(it) },
             onPhoto = { file ->
                 val view = currentView()
                 if (view != null) view.onPhoto(file) else file.delete()
             },
             onCaptureFailed = { currentView()?.onCaptureFailed?.invoke() },
-            onStopped = { currentView()?.worker = null },
+            onStopped = { shouldReconnect ->
+                currentView()?.let { view ->
+                    view.worker = null
+                    if (shouldReconnect) view.scheduleReconnect()
+                }
+            },
         )
         worker = next
         CameraQueue.request(next)
     }
 
     private fun stop() {
+        removeCallbacks(reconnect)
+        retries = 0
         val old = worker
         worker = null
         old?.let(CameraQueue::cancel)
         onReady(false)
         onTorch(false)
+    }
+
+    private fun scheduleReconnect() {
+        if (!running || !isAvailable) return
+        val delay = CAMERA_RETRY_DELAYS_MS.getOrNull(retries) ?: return
+        retries++
+        removeCallbacks(reconnect)
+        postDelayed(reconnect, delay)
     }
 
     private fun configureTransform() {
@@ -139,8 +171,11 @@ internal class CameraPreview(
             lens.preview.width to lens.preview.height
         }
         val scale = max(width.toFloat() / imageWidth, height.toFloat() / imageHeight)
-        val horizontal = imageWidth * scale / width
-        val vertical = imageHeight * scale / height
+        val sideways = rotation % 180 != 0
+        val sourceWidth = if (sideways) imageHeight else imageWidth
+        val sourceHeight = if (sideways) imageWidth else imageHeight
+        val horizontal = sourceWidth * scale / width
+        val vertical = sourceHeight * scale / height
         val centerX = width / 2f
         val centerY = height / 2f
         val transform = Matrix().apply {
@@ -199,7 +234,7 @@ private class CameraSession(
     private val onError: (String) -> Unit,
     private val onPhoto: (File) -> Unit,
     private val onCaptureFailed: () -> Unit,
-    private val onStopped: () -> Unit,
+    private val onStopped: (shouldReconnect: Boolean) -> Unit,
 ) {
     private val thread = HandlerThread("SkyCamera")
     private lateinit var handler: Handler
@@ -210,6 +245,7 @@ private class CameraSession(
     private var opening = false
     private var deviceClosing = false
     private var released = false
+    private var reconnect = false
     private var capturing = false
     private var captureGeneration = 0
     private var captureTimestamp: Long? = null
@@ -235,9 +271,9 @@ private class CameraSession(
                 imageReader = jpegReader(lens.jpeg)
                 opening = true
                 application.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 opening = false
-                fail("Камера не открылась")
+                fail("Камера не открылась", error is CameraAccessException && error.canReconnect())
             }
         }
     }
@@ -261,14 +297,14 @@ private class CameraSession(
         override fun onDisconnected(camera: CameraDevice) {
             opening = false
             device = camera
-            fail("Камера недоступна")
+            fail("Камера недоступна", shouldReconnect = true)
             closeDevice()
         }
 
         override fun onError(camera: CameraDevice, error: Int) {
             opening = false
             device = camera
-            fail("Камера не открылась")
+            fail("Камера не открылась", shouldReconnect = error != ERROR_CAMERA_DISABLED)
             closeDevice()
         }
 
@@ -289,8 +325,8 @@ private class CameraSession(
                 try {
                     repeatPreview(camera, configured)
                     ready(true)
-                } catch (_: Exception) {
-                    fail("Видоискатель недоступен")
+                } catch (error: Exception) {
+                    fail("Видоискатель недоступен", error is CameraAccessException && error.canReconnect())
                 }
             }
 
@@ -313,8 +349,8 @@ private class CameraSession(
             }
         } catch (_: IllegalArgumentException) {
             retryConfiguration(camera, canRetry)
-        } catch (_: Exception) {
-            fail("Объектив недоступен")
+        } catch (error: Exception) {
+            fail("Объектив недоступен", error is CameraAccessException && error.canReconnect())
         }
     }
 
@@ -528,8 +564,9 @@ private class CameraSession(
         main.post { if (!closed.get()) onReady(value) }
     }
 
-    private fun fail(text: String) {
+    private fun fail(text: String, shouldReconnect: Boolean = false) {
         if (close()) {
+            reconnect = shouldReconnect
             main.post {
                 onReady(false)
                 onError(text)
@@ -537,7 +574,7 @@ private class CameraSession(
         }
     }
 
-    fun abandon() = onStopped()
+    fun abandon() = onStopped(false)
 
     fun close(): Boolean {
         if (!closed.compareAndSet(false, true)) return false
@@ -567,7 +604,7 @@ private class CameraSession(
         thread.quitSafely()
         main.post {
             if (releaseTextureAfterClose) texture.release()
-            onStopped()
+            onStopped(reconnect)
             CameraQueue.closed(this)
         }
     }
