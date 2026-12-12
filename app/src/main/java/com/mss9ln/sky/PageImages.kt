@@ -41,10 +41,12 @@ internal object PageImages {
     ): Bitmap {
         checkpoint()
         val rotateWithExif = page.pdfIndex == null && page.region == Crop.Full && page.bookCurve == null
+        val perspective = page.perspective
         val sourceCrop = when {
             page.pdfIndex != null || edge < HIGH_EXPORT_EDGE -> Crop.Full
             page.region != Crop.Full -> page.region
-            rotateWithExif && page.perspective == null && page.spots.isEmpty() -> page.crop
+            rotateWithExif && perspective != null -> perspective.boundingCrop()
+            rotateWithExif && page.spots.isEmpty() -> page.crop
             else -> Crop.Full
         }
         val croppedPhoto = if (sourceCrop == Crop.Full) null else {
@@ -63,9 +65,12 @@ internal object PageImages {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
-            page.perspective?.let { bitmap = bitmap.warp(it) }
+            if (perspective != null) {
+                val frame = if (croppedPhoto != null && rotateWithExif) sourceCrop else Crop.Full
+                bitmap = bitmap.warp(perspective, frame)
+            }
             if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots)
-            if (croppedPhoto == null || page.region != Crop.Full) bitmap = bitmap.cropTo(page.crop)
+            if (croppedPhoto == null || page.region != Crop.Full || perspective != null) bitmap = bitmap.cropTo(page.crop)
             if (applyFilter) {
                 val grayscale = page.filter == PageFilter.MONO
                 if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground, checkpoint))
@@ -170,11 +175,25 @@ internal object PageImages {
         return hasSoftDocumentEdges(sampleLight(bitmap, width, height), width, height)
     }
 
-    private fun Bitmap.warp(shape: PageQuad): Bitmap {
+    private fun PageQuad.boundingCrop(): Crop {
+        val points = corners
+        // Keep a small margin around the contour when converting it to integer JPEG pixels.
+        val margin = .006f
+        return Crop(
+            (points.minOf(PageCorner::x) - margin).coerceAtLeast(0f),
+            (points.minOf(PageCorner::y) - margin).coerceAtLeast(0f),
+            (points.maxOf(PageCorner::x) + margin).coerceAtMost(1f),
+            (points.maxOf(PageCorner::y) + margin).coerceAtMost(1f),
+        )
+    }
+
+    private fun Bitmap.warp(shape: PageQuad, frame: Crop): Bitmap {
         val points = shape.corners
+        val widthScale = (width - 1) / (frame.right - frame.left)
+        val heightScale = (height - 1) / (frame.bottom - frame.top)
         val from = FloatArray(8) { i ->
             val corner = points[i / 2]
-            if (i % 2 == 0) corner.x * (width - 1) else corner.y * (height - 1)
+            if (i % 2 == 0) (corner.x - frame.left) * widthScale else (corner.y - frame.top) * heightScale
         }
         fun distance(a: Int, b: Int) =
             hypot(from[a * 2] - from[b * 2], from[a * 2 + 1] - from[b * 2 + 1])
