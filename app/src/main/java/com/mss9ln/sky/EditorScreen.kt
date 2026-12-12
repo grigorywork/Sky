@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,15 +95,17 @@ import kotlin.math.roundToInt
 private val PreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 @Composable
-internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> =
-    produceState<Result<Bitmap>?>(
+internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> {
+    val cache = LocalContext.current.cacheDir
+    return produceState<Result<Bitmap>?>(
         null, file, page.pdfIndex, page.turns, page.crop, page.region,
-        page.perspective, page.spots, page.bookCurve, page.marks, edge,
+        page.perspective, page.spots, page.bookCurve, page.marks, edge, cache,
     ) {
         value = null
         value = withContext(PreviewDispatcher) {
             try {
-                Result.success(PageImages.render(file, page, edge))
+                val context = currentCoroutineContext()
+                Result.success(PageImages.render(file, page, edge, pdfCache = cache, checkpoint = context::ensureActive))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -110,6 +113,7 @@ internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>
             }
         }
     }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

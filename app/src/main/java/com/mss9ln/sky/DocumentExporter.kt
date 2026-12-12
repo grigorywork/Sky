@@ -13,6 +13,8 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
+import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
@@ -76,7 +78,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     fun upload(pages: List<Page>, options: ExportOptions): File = preparePdf(pages, options, CLOUD)
 
     fun clearCache(): Boolean {
-        val exports = listOf(SHARED, CLOUD).flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
+        val exports = listOf(SHARED, CLOUD, PdfPreviews.DIRECTORY)
+            .flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
         val staging = cacheDir.listFiles().orEmpty().filter {
             it.name.startsWith(EXPORT_TEMP) || it.name.startsWith("sky-capture-") ||
                 (it.name.startsWith("PDFBox") && it.extension == "tmp")
@@ -115,15 +118,18 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 OriginalPdf(output).use { original ->
                     for (page in pages) {
                         val source = store.source(page)
-                        if (page.preservesPdf && (!options.searchable || original.hasText(source, page))) {
-                            original.copyPage(source, page)
+                        val native = page.preservesPdf
+                        val layer = if (options.searchable && (!native || !original.hasText(source, page))) {
+                            textLayer ?: ocr.open(output).also { textLayer = it }
+                        } else null
+                        if (native) {
+                            original.copyPage(source, page, options.edge, layer)
                         } else {
                             val inherited = if (page.pdfIndex != null && page.paperSize == null) {
                                 original.dimensions(source, page)
                             } else null
                             original.close()
-                            if (options.searchable && textLayer == null) textLayer = ocr.open(output)
-                            writeBitmapPage(output, page, options, inherited, textLayer)
+                            writeBitmapPage(output, page, options, inherited, layer)
                         }
                     }
                 }
@@ -140,7 +146,9 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         private var document: PDDocument? = null
         private var source: File? = null
         private var cloner: PDFCloneUtility? = null
+        private var layersCopied = false
         private val searchablePages = mutableMapOf<File, Set<Int>>()
+        private val bakedPages = mutableSetOf<Int>()
 
         private fun readPage(file: File, edit: Page): PDPage {
             if (source != file) {
@@ -181,8 +189,10 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             return edit.pdfIndex in indexes
         }
 
-        fun copyPage(file: File, edit: Page) {
+        fun copyPage(file: File, edit: Page, edge: Int, text: TextLayer?) {
             val page = readPage(file, edit)
+            if (bakedPages.add(requireNotNull(edit.pdfIndex))) bakePdfAppearances(requireNotNull(document), page)
+            copyLayers()
             val crop = page.cropBox
             val bounds = edit.paperSize?.points(crop.width > crop.height)
             val target = bounds?.let { PDRectangle(it.width, it.height) }
@@ -208,10 +218,63 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 }
             }
             val scale = fit?.scale ?: 1f
-            writePageMarks(
-                output, imported, edit.marks, PaperBounds(crop.width * scale, crop.height * scale),
-                fit?.x ?: crop.lowerLeftX, fit?.y ?: crop.lowerLeftY,
-            )
+            val nativeBounds = PaperBounds(crop.width * scale, crop.height * scale)
+            val x = fit?.x ?: crop.lowerLeftX
+            val y = fit?.y ?: crop.lowerLeftY
+            if (text != null) {
+                val image = PageImages.render(file, edit.copy(marks = emptyList()), edge, pdfCache = cacheDir)
+                try {
+                    writeNativeText(imported, image, text, nativeBounds, x, y)
+                } finally {
+                    image.recycle()
+                }
+            }
+            writePageMarks(output, imported, edit.marks, nativeBounds, x, y)
+        }
+
+        private fun copyLayers() {
+            if (layersCopied) return
+            layersCopied = true
+            val input = requireNotNull(document)
+            output.version = maxOf(output.version, input.version)
+            val original = input.documentCatalog.ocProperties ?: return
+            val catalog = output.documentCatalog
+            val target = catalog.ocProperties ?: PDOptionalContentProperties().apply {
+                baseState = PDOptionalContentProperties.BaseState.ON
+                catalog.ocProperties = this
+            }
+            val copy = requireNotNull(cloner)
+            for (group in original.optionalContentGroups) {
+                val layer = PDOptionalContentGroup(copy.cloneForNewDocument(group) as COSDictionary)
+                target.addGroup(layer)
+                target.setGroupEnabled(layer, original.isGroupEnabled(group))
+            }
+            output.version = maxOf(output.version, 1.5f)
+        }
+
+        private fun writeNativeText(
+            page: PDPage,
+            image: Bitmap,
+            layer: TextLayer,
+            bounds: PaperBounds,
+            x: Float,
+            y: Float,
+        ) {
+            val (width, height) = bounds
+            val pixelWidth = image.width.toFloat()
+            val pixelHeight = image.height.toFloat()
+            val placement = when (page.rotation) {
+                90 -> Matrix(0f, height / pixelWidth, -width / pixelHeight, 0f, x + width, y)
+                180 -> Matrix(-width / pixelWidth, 0f, 0f, -height / pixelHeight, x + width, y + height)
+                270 -> Matrix(0f, -height / pixelWidth, width / pixelHeight, 0f, x, y + height)
+                else -> Matrix(width / pixelWidth, 0f, 0f, height / pixelHeight, x, y)
+            }
+            PDPageContentStream(output, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
+                stream.saveGraphicsState()
+                stream.transform(placement)
+                layer.write(stream, image, PaperPlacement(1f, 0f, 0f))
+                stream.restoreGraphicsState()
+            }
         }
 
         override fun close() {
@@ -219,6 +282,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             document = null
             source = null
             cloner = null
+            layersCopied = false
+            bakedPages.clear()
         }
     }
 
@@ -229,7 +294,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         inherited: PaperBounds?,
         textLayer: TextLayer?,
     ) {
-        val image = PageImages.render(store.source(source), source, options.edge, applyFilter = true)
+        val image = PageImages.render(store.source(source), source, options.edge, applyFilter = true, pdfCache = cacheDir)
         try {
             val bounds = inherited ?: (source.paperSize ?: options.paperSize).points(image.width > image.height)
             val fit = bounds.fit(image.width.toFloat(), image.height.toFloat())
@@ -249,6 +314,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         val bitmap = PageImages.render(
             store.source(page), page, edge,
             applyFilter = true, whiteBackground = format == ExportFormat.JPEG,
+            pdfCache = cacheDir,
         )
         try {
             val encoding = if (format == ExportFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG

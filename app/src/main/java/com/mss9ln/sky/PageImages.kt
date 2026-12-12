@@ -28,9 +28,16 @@ internal object PageImages {
         edge: Int,
         applyFilter: Boolean = false,
         whiteBackground: Boolean = applyFilter,
+        pdfCache: File? = null,
+        checkpoint: () -> Unit = {},
     ): Bitmap {
-        var bitmap = page.pdfIndex?.let { renderPdf(file, it, edge) } ?: readPhoto(file, edge)
+        checkpoint()
+        var bitmap = page.pdfIndex?.let { index ->
+            if (pdfCache == null) renderPdf(file, index, edge)
+            else PdfPreviews.read(file, pdfCache, checkpoint) { renderPdf(it, index, edge) }
+        } ?: readPhoto(file, edge)
         try {
+            checkpoint()
             bitmap = bitmap.cropTo(page.region)
             page.bookCurve?.let { bitmap = bitmap.flattenBook(it) }
             if (page.turns != 0) {
@@ -42,7 +49,7 @@ internal object PageImages {
             bitmap = bitmap.cropTo(page.crop)
             if (applyFilter) {
                 val grayscale = page.filter == PageFilter.MONO
-                if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground))
+                if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground, checkpoint))
                 val matrix = filterMatrix(bitmap, if (grayscale) PageFilter.ORIGINAL else page.filter, page.tones)
                 if (matrix != null || (whiteBackground && bitmap.hasAlpha())) {
                     val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
@@ -57,6 +64,7 @@ internal object PageImages {
                 }
             }
             if (page.marks.isNotEmpty()) bitmap = bitmap.markup(page)
+            checkpoint()
             return bitmap
         } catch (error: Exception) {
             bitmap.recycle()
