@@ -248,14 +248,14 @@ internal fun SkyApp(model: SkyViewModel) {
         }
 
         val pendingImport = model.pendingImport
-        if (pendingImport != null && !model.busy && model.pendingExport == null) {
+        if (pendingImport != null && model.readyForImport) {
             if (pendingImport.append || model.pages.isEmpty()) {
                 LaunchedEffect(pendingImport) { model.import(add = pendingImport.append) }
             } else {
                 AlertDialog(
                     onDismissRequest = model::cancelImport,
                     title = { Text("Открыть файл") },
-                    text = { Text("Новый документ заменит текущий черновик.") },
+                    text = { Text("Добавить к текущему или открыть отдельно?") },
                     confirmButton = { TextButton(onClick = { model.import(add = true) }) { Text("Добавить") } },
                     dismissButton = { TextButton(onClick = { model.import(add = false) }) { Text("Новый документ") } },
                 )

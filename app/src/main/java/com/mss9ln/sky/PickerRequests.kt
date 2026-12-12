@@ -29,7 +29,7 @@ internal data class ImportRequest(val uris: List<Uri>, val append: Boolean, val 
     }
 }
 
-internal data class ExportRequest(val format: ExportFormat, val pageId: String?, val options: ExportOptions) {
+internal data class ExportRequest(val format: ExportFormat, val pageId: String?, val options: ExportOptions, val draftId: String) {
     val intoFolder get() = format != ExportFormat.PDF && pageId == null
 
     fun save() = Bundle().apply {
@@ -38,6 +38,7 @@ internal data class ExportRequest(val format: ExportFormat, val pageId: String?,
         putInt("edge", options.edge)
         putString("paper", options.paperSize.name)
         putBoolean("searchable", options.searchable)
+        putString("draft", draftId)
     }
 
     companion object {
@@ -46,7 +47,10 @@ internal data class ExportRequest(val format: ExportFormat, val pageId: String?,
             val format = ExportFormat.entries.find { it.name == state.getString("format") } ?: return null
             val paper = PaperSize.stored(state.getString("paper")) ?: return null
             val edge = state.getInt("edge").takeIf { it > 0 } ?: return null
-            return ExportRequest(format, state.getString("page"), ExportOptions(edge, paper, state.getBoolean("searchable")))
+            return ExportRequest(
+                format, state.getString("page"), ExportOptions(edge, paper, state.getBoolean("searchable")),
+                state.getString("draft") ?: DraftLibrary.FIRST,
+            )
         }
     }
 }

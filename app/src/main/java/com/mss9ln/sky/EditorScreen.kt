@@ -142,10 +142,11 @@ internal fun EditorScreen(
     var imagesOpen by rememberSaveable { mutableStateOf(false) }
     var paperMenu by rememberSaveable { mutableStateOf(false) }
     var shareName by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftsOpen by rememberSaveable { mutableStateOf(false) }
     var tonesOpen by remember { mutableStateOf(false) }
     var navigatorOpen by remember { mutableStateOf(false) }
     val page = model.current
-    val enabled = !model.busy && model.pendingExport == null
+    val enabled = model.readyForImport
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val fontScale = LocalDensity.current.fontScale
@@ -170,6 +171,7 @@ internal fun EditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
+                SkyAction(painterResource(R.drawable.ic_drafts), "Черновики", model.canSwitchDraft) { draftsOpen = true }
                 if (model.pages.size > 1) {
                     val position = model.pages.indexOfFirst { it.id == model.selection } + 1
                     Text(
@@ -288,6 +290,20 @@ internal fun EditorScreen(
                 }
             }
         }
+    }
+
+    if (draftsOpen && model.canSwitchDraft) {
+        DraftPicker(
+            drafts = model.drafts(), active = model.activeDraft, onDismiss = { draftsOpen = false },
+            onOpen = { id ->
+                draftsOpen = false
+                model.switchDraft(id)
+            },
+            onNew = {
+                draftsOpen = false
+                model.newDraft()
+            },
+        )
     }
 
     if (paperMenu && page != null) {

@@ -135,13 +135,18 @@ internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
 internal class AppliedAppearance(val before: List<Page>, val after: List<Page>)
 
+private data class OpenDraft(val id: String, val store: DocumentStore, val pages: List<Page>, val selection: String?)
+
 internal class SkyViewModel(
     private val application: Application,
     private val savedState: SavedStateHandle,
 ) : AndroidViewModel(application) {
-    private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
+    private val draftLibrary = DraftLibrary(application)
+    var activeDraft by mutableStateOf(draftLibrary.active())
+        private set
+    private var store = draftLibrary.open(activeDraft)
     private val ocr = OfflineOcr(application)
-    private val exporter = DocumentExporter(store, application.cacheDir, ocr)
+    private var exporter = DocumentExporter(store, application.cacheDir, ocr)
     private val exportRecovery = ExportRecovery(application)
     val preferences = SkyPreferences(application)
 
@@ -182,6 +187,8 @@ internal class SkyViewModel(
 
     val current get() = pages.find { it.id == selection }
     val canSwitchCaptureMode get() = replacement == null
+    val readyForImport get() = !busy && pendingExport == null && preparedShare == null && pendingAppendAfter == null
+    val canSwitchDraft get() = readyForImport && pendingImport == null && captureReview == null
 
     init {
         PDFBoxResourceLoader.init(application)
@@ -201,11 +208,55 @@ internal class SkyViewModel(
                 store.load()
             }
             selection = (interrupted?.request ?: pendingExport)?.pageId?.takeIf { id -> pages.any { it.id == id } }
+                ?: draftLibrary.position(activeDraft)?.takeIf { id -> pages.any { it.id == id } }
                 ?: pages.firstOrNull()?.id
+            rememberDraftPosition()
         }
     }
 
     fun source(page: Page) = store.source(page)
+
+    fun drafts(): List<DraftSummary> = draftLibrary.list()
+
+    fun newDraft() = openDraft(null)
+
+    fun switchDraft(id: String) {
+        if (id != activeDraft) openDraft(id)
+    }
+
+    private fun openDraft(requested: String?) {
+        if (!canSwitchDraft) return
+        if (!failedLoad) rememberDraftPosition()
+        task("Черновик не открылся") {
+            val opened = withContext(Dispatchers.IO) {
+                val id = requested ?: draftLibrary.create()
+                val target = draftLibrary.open(id)
+                val entries = target.load()
+                val page = draftLibrary.position(id)?.takeIf { saved -> entries.any { it.id == saved } }
+                    ?: entries.firstOrNull()?.id
+                draftLibrary.activate(id, page, entries.size)
+                OpenDraft(id, target, entries, page)
+            }
+            showDraft(opened)
+        }
+    }
+
+    private fun showDraft(opened: OpenDraft) {
+        if (opened.id != activeDraft) {
+            activeDraft = opened.id
+            store = opened.store
+            exporter = DocumentExporter(store, application.cacheDir, ocr)
+        }
+        pages = opened.pages
+        selection = opened.selection
+        failedLoad = false
+        rememberDraftPosition()
+        show(SkyScreen.EDITOR)
+    }
+
+    private fun rememberDraftPosition() {
+        draftLibrary.remember(activeDraft, selection, pages.size)
+    }
 
     fun show(destination: SkyScreen) {
         captureReview = null
@@ -243,7 +294,10 @@ internal class SkyViewModel(
     }
 
     fun select(id: String) {
-        if (pages.any { it.id == id }) selection = id
+        if (selection != id && pages.any { it.id == id }) {
+            selection = id
+            rememberDraftPosition()
+        }
     }
 
     fun toggleEditingTools() {
@@ -305,16 +359,25 @@ internal class SkyViewModel(
         if (!canEdit()) return
         cancelImport()
         val existing = pages
+        val sourceDraft = activeDraft
+        val newDocument = !add && existing.isNotEmpty()
         task("Файл не открылся") {
-            val merged = withContext(Dispatchers.IO) {
-                val imported = store.import(application.contentResolver, request.uris)
+            val opened = withContext(Dispatchers.IO) {
+                val id = if (newDocument) draftLibrary.create() else sourceDraft
+                val destination = if (newDocument) draftLibrary.open(id) else store
+                val imported = try {
+                    destination.import(application.contentResolver, request.uris)
+                } catch (error: Exception) {
+                    if (newDocument) draftLibrary.discardUnwritten(id)
+                    throw error
+                }
                 val result = if (add) existing.withPagesAfter(request.after, imported) else imported
-                store.save(result, imported)
-                result to imported.first().id
+                val selected = imported.first().id
+                destination.save(result, imported)
+                if (newDocument) draftLibrary.activate(id, selected, result.size)
+                OpenDraft(id, destination, result, selected)
             }
-            pages = merged.first
-            selection = merged.second
-            show(SkyScreen.EDITOR)
+            showDraft(opened)
         }
     }
 
@@ -360,6 +423,7 @@ internal class SkyViewModel(
             val first = images.first()
             pages = next
             selection = if (replace) replaceId else first.id
+            rememberDraftPosition()
             if (anchor != null && cameraInsertAfter == anchor) cameraInsertAfter = images.last().id
             if (gallery) {
                 val copied = withContext(Dispatchers.IO) {
@@ -461,6 +525,7 @@ internal class SkyViewModel(
             selection = previousSelection
         }) {
             withContext(Dispatchers.IO) { store.save(result) }
+            rememberDraftPosition()
             afterSave()
         }
     }
@@ -468,7 +533,7 @@ internal class SkyViewModel(
     fun stageExport(format: ExportFormat, all: Boolean): Boolean {
         if (!canEdit() || pages.isEmpty()) return false
         val pageId = if (all) null else (current?.id ?: return false)
-        val request = ExportRequest(format, pageId, preferences.exportOptions)
+        val request = ExportRequest(format, pageId, preferences.exportOptions, activeDraft)
         pendingExport = request
         savedState[EXPORT_REQUEST] = request.save()
         return true
@@ -497,6 +562,13 @@ internal class SkyViewModel(
     private fun writeExport(uri: Uri, interrupted: PendingFileExport? = null) {
         val request = interrupted?.request ?: pendingExport ?: return
         cancelExport()
+        if (request.draftId != activeDraft) {
+            task("Экспорт не завершён") {
+                withContext(Dispatchers.IO) { interrupted?.let(exportRecovery::finish) }
+                message = "Черновик экспорта недоступен"
+            }
+            return
+        }
         val target = request.pageId?.let { id -> pages.filter { it.id == id } } ?: pages
         task("Экспорт не завершён") {
             withContext(Dispatchers.IO) {
@@ -572,7 +644,7 @@ internal class SkyViewModel(
             message = "Черновик не открылся"
             return false
         }
-        return !busy && pendingExport == null && preparedShare == null && pendingAppendAfter == null
+        return readyForImport
     }
 
     private fun task(

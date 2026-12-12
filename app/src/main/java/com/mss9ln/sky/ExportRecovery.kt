@@ -24,6 +24,7 @@ internal class ExportRecovery(application: Application) {
             putInt("edge", settings.getInt("edge", 0))
             putString("paper", settings.getString("paper", null))
             putBoolean("searchable", settings.getBoolean("searchable", false))
+            putString("draft", settings.getString("draft", null))
         })?.takeUnless { it.intoFolder } ?: return null
         return PendingFileExport(uri, request, settings.getInt("release", 0))
     }
@@ -55,6 +56,7 @@ internal class ExportRecovery(application: Application) {
             .putInt("edge", options.edge)
             .putString("paper", options.paperSize.name)
             .putBoolean("searchable", options.searchable)
+            .putString("draft", request.draftId)
             .putInt("release", added)
             .commit()
         if (written) return PendingFileExport(uri, request, added)
