@@ -149,13 +149,13 @@ internal class DocumentStore(directory: File) {
                 originals.add(original)
                 val input = resolver.openInputStream(uri) ?: throw ImportError("Файл недоступен")
                 input.use { copyOriginal(it, original) }
-                val pdf = resolver.getType(uri) == "application/pdf" || hasPdfHeader(original)
-                if (pdf) {
-                    if (uris.size != 1) throw ImportError("Выберите один PDF или фотографии")
-                    readPdf(original)
-                } else {
-                    if (!PageImages.isImage(original)) throw ImportError("Фото не открывается")
-                    listOf(Page(original.name))
+                when {
+                    PageImages.isImage(original) -> listOf(Page(original.name))
+                    resolver.getType(uri) == "application/pdf" || hasPdfHeader(original) -> {
+                        if (uris.size != 1) throw ImportError("Выберите один PDF или фотографии")
+                        readPdf(original)
+                    }
+                    else -> throw ImportError("Фото не открывается")
                 }
             }.also { index.syncSources() }
         } catch (error: Exception) {

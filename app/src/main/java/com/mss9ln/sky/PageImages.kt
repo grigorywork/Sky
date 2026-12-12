@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 internal object PageImages {
     fun isImage(file: File): Boolean {
         val bounds = bounds(file)
-        return bounds.outWidth > 0 && bounds.outHeight > 0
+        return bounds.outWidth > 0 && bounds.outHeight > 0 && ImageContainer.complete(file, bounds.outMimeType)
     }
 
     fun render(
@@ -237,8 +237,16 @@ internal object PageImages {
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
         val longest = max(options.outWidth, options.outHeight)
-        while (longest / options.inSampleSize > edge * 1.35f) options.inSampleSize *= 2
+        while (longest / options.inSampleSize >= 2L * edge) options.inSampleSize *= 2
+        val sampledLongest = ((longest.toLong() + options.inSampleSize - 1) / options.inSampleSize).toInt()
+        if (sampledLongest > edge) {
+            // Request the final raster size in the decoder instead of decoding an oversized bitmap first.
+            options.inDensity = sampledLongest
+            options.inTargetDensity = edge
+            options.inScaled = true
+        }
         var bitmap = BitmapFactory.decodeFile(file.path, options) ?: throw IOException("Фото не открывается")
+        bitmap.density = Bitmap.DENSITY_NONE
         val scale = edge.toFloat() / max(bitmap.width, bitmap.height)
         if (scale < 1f) {
             bitmap = bitmap.replaceWith(Bitmap.createScaledBitmap(
