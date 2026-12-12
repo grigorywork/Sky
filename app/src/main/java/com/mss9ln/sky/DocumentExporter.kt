@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
@@ -26,6 +27,7 @@ import java.io.OutputStream
 import java.io.Writer
 import java.nio.file.Files
 import java.util.BitSet
+import java.util.IdentityHashMap
 
 internal enum class ExportFormat(val extension: String, val mime: String, val label: String) {
     PDF("pdf", "application/pdf", "PDF"),
@@ -158,8 +160,9 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     private inner class OriginalPdf(private val output: PDDocument) : Closeable {
         private var document: PDDocument? = null
         private var source: File? = null
-        private var cloner: PDFCloneUtility? = null
+        private var cloner: ResourceCloner? = null
         private var layersCopied = false
+        private val layersBySource = mutableMapOf<File, List<PDOptionalContentGroup>>()
         private val searchablePages = mutableMapOf<File, BitSet>()
         private val bakedPages = mutableSetOf<Int>()
 
@@ -168,7 +171,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 close()
                 document = PDDocument.load(file, scratchMemory())
                 source = file
-                cloner = PDFCloneUtility(output)
+                cloner = ResourceCloner(output)
             }
             return requireNotNull(document).getPage(requireNotNull(edit.pdfIndex))
         }
@@ -262,16 +265,24 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             val input = requireNotNull(document)
             output.version = maxOf(output.version, input.version)
             val original = input.documentCatalog.ocProperties ?: return
+            val file = requireNotNull(source)
+            val copy = requireNotNull(cloner)
+            val groups = original.optionalContentGroups
+            val retained = layersBySource[file]
+            if (retained != null) {
+                groups.zip(retained).forEach { (group, existing) -> copy.reuse(group.cosObject, existing.cosObject) }
+                return
+            }
             val catalog = output.documentCatalog
             val target = catalog.ocProperties ?: PDOptionalContentProperties().apply {
                 baseState = PDOptionalContentProperties.BaseState.ON
                 catalog.ocProperties = this
             }
-            val copy = requireNotNull(cloner)
-            for (group in original.optionalContentGroups) {
+            layersBySource[file] = groups.map { group ->
                 val layer = PDOptionalContentGroup(copy.cloneForNewDocument(group) as COSDictionary)
                 target.addGroup(layer)
                 target.setGroupEnabled(layer, original.isGroupEnabled(group))
+                layer
             }
             output.version = maxOf(output.version, 1.5f)
         }
@@ -309,6 +320,17 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             layersCopied = false
             bakedPages.clear()
         }
+    }
+
+    private class ResourceCloner(output: PDDocument) : PDFCloneUtility(output) {
+        private val retainedLayers = IdentityHashMap<COSDictionary, COSDictionary>()
+
+        fun reuse(original: COSDictionary, retained: COSDictionary) {
+            retainedLayers[original] = retained
+        }
+
+        override fun cloneForNewDocument(base: Any?): COSBase? =
+            (base as? COSDictionary)?.let(retainedLayers::get) ?: super.cloneForNewDocument(base)
     }
 
     private fun writeBitmapPage(
