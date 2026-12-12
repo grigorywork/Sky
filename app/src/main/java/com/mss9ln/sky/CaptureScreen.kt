@@ -28,8 +28,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -56,9 +59,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -107,10 +111,43 @@ internal fun CaptureScreen(
     var ready by remember(chosen?.id) { mutableStateOf(false) }
     var error by remember(chosen?.id) { mutableStateOf<String?>(null) }
     var preview by remember(chosen?.id) { mutableStateOf<CameraPreview?>(null) }
-    var shotIsBook by remember { mutableStateOf(false) }
-    val book = model.canSwitchCaptureMode && model.preferences.book
+    var modeMenu by remember { mutableStateOf(false) }
+    var torch by remember(chosen?.id) { mutableStateOf(false) }
+    var shotMode by remember { mutableStateOf(CaptureMode.PAGE) }
+    val mode = if (model.canSwitchCaptureMode) model.preferences.mode else CaptureMode.PAGE
+    val book = mode == CaptureMode.BOOK
     val review = model.captureReview
     val cameraReady = ready && !model.busy && review == null
+    val gate = remember(chosen?.id, mode, model.preferences.autoShutter) { AutoCaptureGate() }
+    val capture: () -> Unit = {
+        if (cameraReady) {
+            gate.noteCapture()
+            shotMode = mode
+            preview?.capture()
+        }
+    }
+
+    LaunchedEffect(preview, cameraReady, mode, model.preferences.autoShutter, lensSheet, modeMenu) {
+        val camera = preview ?: return@LaunchedEffect
+        if (!cameraReady || !model.preferences.autoShutter || !model.canSwitchCaptureMode ||
+            lensSheet || modeMenu || (mode != CaptureMode.PAGE && mode != CaptureMode.CARD)
+        ) return@LaunchedEffect
+        while (isActive) {
+            delay(340)
+            val bitmap = runCatching { camera.analysisFrame() }.getOrNull() ?: continue
+            val sample = try {
+                withContext(Dispatchers.Default) {
+                    CaptureSample.from(PageImages.frameLight(bitmap), bitmap.width, bitmap.height)
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            if (gate.ready(sample)) {
+                capture()
+                break
+            }
+        }
+    }
 
     LaunchedEffect(lensSheet, lenses) {
         if (lensSheet && lenses != null && available.size < 2) onLensSheet(false)
@@ -127,7 +164,7 @@ internal fun CaptureScreen(
                         if (it) error = null
                     },
                     onError = { error = it },
-                    onPhoto = { file -> model.captured(file, shotIsBook) },
+                    onPhoto = { file -> model.captured(file, shotMode) },
                 )
             }
         }
@@ -167,7 +204,23 @@ internal fun CaptureScreen(
             } else {
                 Text("Sky", color = Color.White, style = MaterialTheme.typography.titleLarge)
             }
-            SkyAction(Icons.Filled.Settings, "Настройки", onClick = { model.show(SkyScreen.SETTINGS) })
+            Row {
+                if (chosen?.flash == true) {
+                    FilledTonalIconToggleButton(
+                        checked = torch,
+                        onCheckedChange = { requested -> preview?.setTorch(requested) { torch = it } },
+                        enabled = cameraReady,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_torch),
+                            if (torch) "Выключить подсветку" else "Подсветка",
+                            Modifier.size(24.dp),
+                        )
+                    }
+                }
+                SkyAction(Icons.Filled.Settings, "Настройки", onClick = { model.show(SkyScreen.SETTINGS) })
+            }
         }
 
         Column(
@@ -224,13 +277,28 @@ internal fun CaptureScreen(
                         }
                     }
                     if (model.canSwitchCaptureMode) {
-                        FilledTonalButton(
-                            onClick = model.preferences::toggleBook, enabled = cameraReady,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                                .semantics { selected = book },
-                        ) {
-                            if (book) Icon(Icons.Filled.Check, null, Modifier.size(18.dp).padding(end = 2.dp))
-                            Text("Книга")
+                        Box {
+                            FilledTonalButton(
+                                onClick = { modeMenu = true }, enabled = cameraReady,
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Режим съёмки" },
+                            ) {
+                                val title = if (mode == CaptureMode.CARD) {
+                                    if (model.cardBackSide) "Оборот" else "Лицевая"
+                                } else mode.title
+                                Text(title, maxLines = 1)
+                            }
+                            DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                                CaptureMode.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.title) },
+                                        trailingIcon = { if (option == mode) Icon(Icons.Filled.Check, "Выбран") },
+                                        onClick = {
+                                            modeMenu = false
+                                            model.chooseCaptureMode(option)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -245,10 +313,7 @@ internal fun CaptureScreen(
                     }
                 }
                 Box(Modifier.align(Alignment.Center)) {
-                    Shutter(cameraReady) {
-                        shotIsBook = book
-                        preview?.capture()
-                    }
+                    Shutter(cameraReady, capture)
                 }
                 FilledTonalButton(
                     onClick = { model.show(SkyScreen.EDITOR) },

@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,13 +37,29 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone: (Crop) -> Unit) {
+internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone: (Crop, PageQuad?) -> Unit) {
     var crop by remember(page.id) { mutableStateOf(page.crop) }
-    val preview by pageBitmap(original, page.copy(crop = Crop.Full), 1100)
+    var geometry by remember(page.id) { mutableStateOf(page.perspective) }
+    var detecting by remember(page.id) { mutableStateOf(false) }
+    var detectionFailed by remember(page.id) { mutableStateOf(false) }
+    val preview by pageBitmap(original, page.copy(crop = Crop.Full, perspective = geometry), 1100)
     val bitmap = preview?.getOrNull()
+
+    LaunchedEffect(detecting, page.id) {
+        if (!detecting) return@LaunchedEffect
+        val corners = withContext(Dispatchers.IO) { runCatching { PageImages.edges(original, page) }.getOrNull() }
+        detectionFailed = corners == null
+        if (corners != null) {
+            geometry = corners
+            crop = Crop.Full
+        }
+        detecting = false
+    }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp),
@@ -71,11 +88,28 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
                 Text("Страница не открылась")
             }
         }
+        if (detectionFailed) Text("Границы не найдены", style = MaterialTheme.typography.labelMedium)
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            TextButton(onClick = { crop = Crop.Full }, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(
+                onClick = {
+                    crop = Crop.Full
+                    geometry = null
+                    detectionFailed = false
+                },
+                enabled = !detecting,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
                 Text("Сбросить")
             }
-            Button(onClick = { onDone(crop) }, enabled = bitmap != null, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(
+                onClick = { detecting = true },
+                enabled = !detecting && bitmap != null,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Авто") }
+            Button(
+                onClick = { onDone(crop, geometry) }, enabled = bitmap != null && !detecting,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
                 Text("Готово")
             }
         }

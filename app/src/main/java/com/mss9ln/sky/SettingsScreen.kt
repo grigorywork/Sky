@@ -82,6 +82,12 @@ internal fun SettingsScreen(
             Setting("Рамка", onClick = preferences::toggleGuides) {
                 Switch(checked = preferences.guides, onCheckedChange = null)
             }
+            Setting("Автообрезка", onClick = preferences::toggleAutoCrop) {
+                Switch(checked = preferences.autoCrop, onCheckedChange = null)
+            }
+            Setting("Автоспуск", onClick = preferences::toggleAutoShutter) {
+                Switch(checked = preferences.autoShutter, onCheckedChange = null)
+            }
         }
         SettingsGroup("PDF", open, { open = it }) {
             Box {

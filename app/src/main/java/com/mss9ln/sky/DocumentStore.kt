@@ -39,6 +39,10 @@ internal class DocumentStore(directory: File) {
                 filter = PageFilter.valueOf(entry.getString("filter")),
                 region = entry.optJSONArray("region")?.toCrop() ?: Crop.Full,
                 paperSize = PaperSize.stored(entry.optString("paperSize")),
+                perspective = entry.optJSONArray("perspective")?.let { points ->
+                    fun corner(i: Int) = PageCorner(points.getDouble(i).toFloat(), points.getDouble(i + 1).toFloat())
+                    PageQuad(corner(0), corner(2), corner(4), corner(6))
+                },
             )
         }
     }
@@ -55,6 +59,14 @@ internal class DocumentStore(directory: File) {
                 put("crop", page.crop.toJson())
                 if (page.region != Crop.Full) put("region", page.region.toJson())
                 page.paperSize?.let { put("paperSize", it.name) }
+                page.perspective?.let { shape ->
+                    put("perspective", JSONArray().apply {
+                        shape.corners.forEach { corner ->
+                            put(corner.x.toDouble())
+                            put(corner.y.toDouble())
+                        }
+                    })
+                }
             })
         }
         val output = index.startWrite()

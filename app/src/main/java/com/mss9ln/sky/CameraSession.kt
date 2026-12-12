@@ -2,6 +2,7 @@ package com.mss9ln.sky
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -22,6 +23,7 @@ import android.view.TextureView
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 internal fun rotationDegrees(rotation: Int): Int = when (rotation) {
     Surface.ROTATION_90 -> 90
@@ -41,6 +43,7 @@ internal class CameraPreview(
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var running = false
     private var worker: CameraSession? = null
+    private var torch = false
 
     init {
         surfaceTextureListener = this
@@ -58,6 +61,22 @@ internal class CameraPreview(
 
     fun capture() {
         worker?.capture(rotationDegrees(display?.rotation ?: Surface.ROTATION_0))
+    }
+
+    fun setTorch(enabled: Boolean, onSet: (Boolean) -> Unit) {
+        val active = worker ?: return
+        active.setTorch(enabled) { value ->
+            if (worker === active) {
+                torch = value
+                onSet(value)
+            }
+        }
+    }
+
+    fun analysisFrame(): Bitmap? {
+        if (!running || !isAvailable || width <= 0 || height <= 0) return null
+        val scale = 152f / maxOf(width, height)
+        return getBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -78,7 +97,7 @@ internal class CameraPreview(
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
         configureTransform()
-        worker = CameraSession(context, lens, onReady, onError, onPhoto).also { it.open(texture) }
+        worker = CameraSession(context, lens, torch, onReady, onError, onPhoto).also { it.open(texture) }
     }
 
     private fun stop() {
@@ -112,6 +131,7 @@ internal class CameraPreview(
 private class CameraSession(
     private val context: Context,
     private val lens: Lens,
+    initialTorch: Boolean,
     private val onReady: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
     private val onPhoto: (File) -> Unit,
@@ -128,6 +148,7 @@ private class CameraSession(
     private var session: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
     private var imageReader: ImageReader? = null
+    private var torch = initialTorch
 
     @SuppressLint("MissingPermission")
     fun open(texture: SurfaceTexture) {
@@ -184,11 +205,7 @@ private class CameraSession(
                 }
                 session = configured
                 try {
-                    val preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                        addTarget(outputs.first())
-                        if (lens.autofocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                    }
-                    configured.setRepeatingRequest(preview.build(), null, handler)
+                    repeatPreview(camera, configured)
                     ready(true)
                 } catch (_: Exception) {
                     fail("Видоискатель недоступен")
@@ -217,6 +234,37 @@ private class CameraSession(
         }
     }
 
+    private fun repeatPreview(camera: CameraDevice, active: CameraCaptureSession) {
+        val preview = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(requireNotNull(previewSurface))
+            configureFocusAndLight()
+        }
+        active.setRepeatingRequest(preview.build(), null, handler)
+    }
+
+    private fun CaptureRequest.Builder.configureFocusAndLight() {
+        if (lens.autofocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        if (lens.flash) set(CaptureRequest.FLASH_MODE, if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+    }
+
+    fun setTorch(enabled: Boolean, onSet: (Boolean) -> Unit) {
+        handler.post {
+            val camera = device ?: return@post
+            val active = session ?: return@post
+            if (!lens.flash || closed.get() || capturing) return@post
+            val previous = torch
+            torch = enabled
+            try {
+                repeatPreview(camera, active)
+            } catch (_: Exception) {
+                torch = previous
+                main.post { if (!closed.get()) onError("Подсветка недоступна") }
+            }
+            val status = torch
+            main.post { if (!closed.get()) onSet(status) }
+        }
+    }
+
     fun capture(deviceRotation: Int) {
         handler.post {
             val camera = device ?: return@post
@@ -230,7 +278,7 @@ private class CameraSession(
                 val orientation = (lens.orientation + if (lens.isFront) deviceRotation else -deviceRotation) % 360
                 val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(reader.surface)
-                    if (lens.autofocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                    configureFocusAndLight()
                     set(CaptureRequest.JPEG_ORIENTATION, (orientation + 360) % 360)
                     set(CaptureRequest.JPEG_QUALITY, 92.toByte())
                 }

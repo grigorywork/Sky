@@ -29,7 +29,14 @@ internal class SkyPreferences(application: Application) {
         private set
     var quality by mutableStateOf(saved.getBoolean("quality", true))
         private set
-    var book by mutableStateOf(saved.getBoolean("book", false))
+    var mode by mutableStateOf(
+        CaptureMode.entries.firstOrNull { it.name == saved.getString("captureMode", null) }
+            ?: if (saved.getBoolean("book", false)) CaptureMode.BOOK else CaptureMode.PAGE,
+    )
+        private set
+    var autoCrop by mutableStateOf(saved.getBoolean("autoCrop", true))
+        private set
+    var autoShutter by mutableStateOf(saved.getBoolean("autoShutter", false))
         private set
     var appearance by mutableStateOf(
         Appearance.entries.find { it.name == saved.getString("appearance", null) } ?: Appearance.SYSTEM,
@@ -53,9 +60,19 @@ internal class SkyPreferences(application: Application) {
         saved.edit().putBoolean("quality", quality).apply()
     }
 
-    fun toggleBook() {
-        book = !book
-        saved.edit().putBoolean("book", book).apply()
+    fun chooseMode(value: CaptureMode) {
+        mode = value
+        saved.edit().putString("captureMode", value.name).apply()
+    }
+
+    fun toggleAutoCrop() {
+        autoCrop = !autoCrop
+        saved.edit().putBoolean("autoCrop", autoCrop).apply()
+    }
+
+    fun toggleAutoShutter() {
+        autoShutter = !autoShutter
+        saved.edit().putBoolean("autoShutter", autoShutter).apply()
     }
 
     fun chooseAppearance(value: Appearance) {
@@ -106,6 +123,8 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         private set
     var cameraBack = false
         private set
+    var cardBackSide by mutableStateOf(false)
+        private set
     private var replacement: String? = null
     private var failedLoad = false
 
@@ -126,6 +145,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         captureReview = null
         if (destination == SkyScreen.SETTINGS) settingsBack = screen
         if (destination != SkyScreen.SETTINGS) replacement = null
+        if (destination != SkyScreen.SETTINGS) cardBackSide = false
         cameraBack = false
         screen = destination
     }
@@ -188,7 +208,13 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
     }
 
-    fun captured(file: File, book: Boolean) {
+    fun chooseCaptureMode(mode: CaptureMode) {
+        if (!canSwitchCaptureMode || busy || captureReview != null) return
+        if (preferences.mode != mode) cardBackSide = false
+        preferences.chooseMode(mode)
+    }
+
+    fun captured(file: File, mode: CaptureMode) {
         if (!canEdit() || captureReview != null) {
             file.delete()
             return
@@ -196,10 +222,19 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         val replaceId = replacement
         val existing = pages
         val replace = existing.any { it.id == replaceId }
+        val card = !replace && mode == CaptureMode.CARD
+        val returnToEditor = replace || card && cardBackSide
+        val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
         replacement = null
         task("Фото не сохранилось") {
             val (next, first) = withContext(Dispatchers.IO) {
-                val captured = store.capture(file, book && !replace)
+                val captured = store.capture(file, mode == CaptureMode.BOOK && !replace).map { page ->
+                    val corners = if (detect) runCatching { PageImages.edges(store.source(page), page) }.getOrNull() else null
+                    page.copy(
+                        perspective = corners,
+                        filter = if (mode == CaptureMode.BOARD) PageFilter.AUTO else PageFilter.ORIGINAL,
+                    )
+                }
                 val result = if (replace) {
                     existing.map {
                         if (it.id == replaceId) captured.single().copy(id = it.id, paperSize = it.paperSize)
@@ -213,7 +248,10 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             }
             pages = next
             selection = if (replace) replaceId else first.id
-            if (screen == SkyScreen.CAMERA) captureReview = CaptureReview(first.copy(region = Crop.Full), replace)
+            if (screen == SkyScreen.CAMERA) {
+                if (card) cardBackSide = !cardBackSide
+                captureReview = CaptureReview(first.copy(region = Crop.Full, perspective = null), returnToEditor)
+            }
         }
     }
 
@@ -225,7 +263,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
 
     fun rotate() = edit { it.rotate() }
     fun filter(filter: PageFilter) = edit { it.copy(filter = filter) }
-    fun crop(crop: Crop) = edit { it.copy(crop = crop) }
+    fun crop(crop: Crop, perspective: PageQuad?) = edit { it.copy(crop = crop, perspective = perspective) }
     fun paperSize(size: PaperSize?) = edit { it.copy(paperSize = size) }
 
     fun remove() {

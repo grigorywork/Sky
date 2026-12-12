@@ -255,8 +255,8 @@ private fun SkyDestination(
                 original = model.source(page),
                 page = page,
                 onClose = { model.show(SkyScreen.EDITOR) },
-                onDone = { crop ->
-                    model.crop(crop)
+                onDone = { crop, perspective ->
+                    model.crop(crop, perspective)
                     model.show(SkyScreen.EDITOR)
                 },
             )

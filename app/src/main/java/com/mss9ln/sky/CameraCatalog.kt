@@ -21,6 +21,7 @@ internal data class Lens(
     val preview: Size,
     val jpeg: Size,
     val autofocus: Boolean,
+    val flash: Boolean,
     val title: String = "",
 ) {
     val id get() = if (physicalId == null) cameraId else cameraId + "/" + physicalId
@@ -106,6 +107,7 @@ internal object CameraCatalog {
             preview, jpeg,
             characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?.contains(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,
+            characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
         )
     }
 

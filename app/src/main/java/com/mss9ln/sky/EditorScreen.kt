@@ -87,7 +87,7 @@ private val PreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 @Composable
 internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> =
-    produceState<Result<Bitmap>?>(null, file, page.pdfIndex, page.turns, page.crop, page.region, edge) {
+    produceState<Result<Bitmap>?>(null, file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, edge) {
         value = null
         value = withContext(PreviewDispatcher) {
             try {

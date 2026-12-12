@@ -13,6 +13,7 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal object PageImages {
@@ -35,6 +36,7 @@ internal object PageImages {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
+            page.perspective?.let { bitmap = bitmap.warp(it) }
             bitmap = bitmap.cropTo(page.crop)
             if (applyFilter && page.filter == PageFilter.MONO) {
                 bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground))
@@ -57,6 +59,41 @@ internal object PageImages {
             bitmap.recycle()
             throw error
         }
+    }
+
+    fun edges(file: File, page: Page): PageQuad? {
+        val preview = render(file, page.copy(crop = Crop.Full, perspective = null), 224)
+        return try {
+            DocumentEdges.find(sampleLight(preview, preview.width, preview.height), preview.width, preview.height)
+        } finally {
+            preview.recycle()
+        }
+    }
+
+    fun frameLight(bitmap: Bitmap): IntArray = sampleLight(bitmap, bitmap.width, bitmap.height)
+
+    private fun Bitmap.warp(shape: PageQuad): Bitmap {
+        val points = shape.corners
+        val from = FloatArray(8) { i ->
+            val corner = points[i / 2]
+            if (i % 2 == 0) corner.x * (width - 1) else corner.y * (height - 1)
+        }
+        fun distance(a: Int, b: Int) =
+            hypot(from[a * 2] - from[b * 2], from[a * 2 + 1] - from[b * 2 + 1])
+        val edge = maxOf(width, height)
+        val w = ((distance(0, 1) + distance(3, 2)) / 2f).roundToInt().coerceIn(1, edge)
+        val h = ((distance(0, 3) + distance(1, 2)) / 2f).roundToInt().coerceIn(1, edge)
+        val to = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
+        val transform = Matrix()
+        if (!transform.setPolyToPoly(from, 0, to, 0, 4)) return this
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(result).drawBitmap(this, transform, Paint(Paint.FILTER_BITMAP_FLAG))
+        } catch (error: Exception) {
+            result.recycle()
+            throw error
+        }
+        return replaceWith(result)
     }
 
     private fun Bitmap.cropTo(region: Crop): Bitmap {
