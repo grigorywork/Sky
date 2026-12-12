@@ -20,6 +20,14 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
+private const val ULTRAWIDE_RATIO = 0.85f
+private const val TELEPHOTO_RATIO = 1.25f
+
+internal fun looksLikeMacro(ratio: Float?, focusDiopters: Float?, primaryDiopters: Float?): Boolean {
+    if (ratio != null && ratio !in ULTRAWIDE_RATIO..TELEPHOTO_RATIO) return false
+    return (focusDiopters ?: 0f) >= maxOf(10f, (primaryDiopters ?: 0f) * 1.4f)
+}
+
 internal data class Lens(
     val cameraId: String,
     val physicalId: String?,
@@ -77,14 +85,14 @@ internal object CameraCatalog {
         } else {
             emptyList()
         }
-        val reference = main.sensorFocal
+        fun ratio(lens: Lens) = main.sensorFocal?.let { reference -> lens.sensorFocal?.div(reference) }
         val candidates = logical + physical
         val macro = candidates.filter { lens ->
-            lens.id != main.id && (lens.focusDiopters ?: 0f) >= maxOf(10f, (main.focusDiopters ?: 0f) * 1.4f)
+            lens.id != main.id && looksLikeMacro(ratio(lens), lens.focusDiopters, main.focusDiopters)
         }.maxByOrNull { it.focusDiopters ?: 0f }
         val ordered = candidates.sortedWith(compareBy<Lens> { it.id == macro?.id }.thenBy { it.sensorFocal ?: Float.POSITIVE_INFINITY })
         val named = ordered.mapIndexed { index, lens ->
-            val ratio = if (reference != null) lens.sensorFocal?.div(reference) else null
+            val ratio = ratio(lens)
             val title = when {
                 lens.id == main.id -> "1× · Основная"
                 lens.id == macro?.id -> "Макро"
@@ -92,8 +100,8 @@ internal object CameraCatalog {
                 else -> {
                     val zoom = String.format(Locale.forLanguageTag("ru"), "%.1f", ratio).removeSuffix(",0")
                     when {
-                        ratio < 0.85f -> zoom + "× · Сверхширокая"
-                        ratio > 1.25f -> zoom + "× · Теле"
+                        ratio < ULTRAWIDE_RATIO -> zoom + "× · Сверхширокая"
+                        ratio > TELEPHOTO_RATIO -> zoom + "× · Теле"
                         else -> zoom + "× · Камера " + (index + 1)
                     }
                 }
@@ -128,11 +136,12 @@ internal object CameraCatalog {
             .minWithOrNull(compareBy<Size> { abs(it.aspect - jpeg.aspect) }.thenByDescending { it.pixels })
             ?: previews.minByOrNull { it.pixels } ?: return null
         val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
-        val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            ?.firstOrNull { it.isFinite() && it > 0f }
         return Lens(
             id, physical,
             characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
-            if (sensor != null && sensor > 0f && focal != null) focal * 36f / sensor else null,
+            if (sensor != null && sensor.isFinite() && sensor > 0f && focal != null) focal * 36f / sensor else null,
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
             preview, jpeg, smallerJpeg,
             characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
