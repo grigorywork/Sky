@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -147,7 +148,8 @@ internal fun CaptureScreen(
         if (lensSheet && lenses != null && available.size < 2) onLensSheet(false)
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF142231))) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF142231))) {
+        val shortViewport = maxHeight < 264.dp
         if (allowed && chosen != null) {
             key(chosen.id) {
                 LivePreview(
@@ -197,7 +199,7 @@ internal fun CaptureScreen(
         Row(
             Modifier.fillMaxWidth().graphicsLayer { alpha = .45f + .55f * controlsProgress() }
                 .background(Brush.verticalGradient(listOf(Color(0xA0000000), Color.Transparent)))
-                .safeDrawingPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+                .safeDrawingPadding().padding(horizontal = 12.dp, vertical = if (shortViewport) 0.dp else 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -250,9 +252,9 @@ internal fun CaptureScreen(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .graphicsLayer { alpha = .45f + .55f * controlsProgress() }
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8000000))))
-                .safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                .safeDrawingPadding().padding(horizontal = 16.dp, vertical = if (shortViewport) 4.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (shortViewport) 4.dp else 8.dp),
         ) {
             if (chosen != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -297,7 +299,8 @@ internal fun CaptureScreen(
                     }
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 66.dp)) {
+            val shutterSize = if (shortViewport) 56.dp else 66.dp
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = shutterSize)) {
                 val compact = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.4f
                 if (model.canSwitchCaptureMode && review?.returnToEditor != true) {
                     Box(Modifier.align(Alignment.CenterStart)) {
@@ -311,7 +314,7 @@ internal fun CaptureScreen(
                     }
                 }
                 Box(Modifier.align(Alignment.Center)) {
-                    Shutter(cameraReady, capture)
+                    Shutter(cameraReady, shutterSize, capture)
                 }
                 FilledTonalButton(
                     onClick = { model.show(SkyScreen.EDITOR) },
@@ -387,9 +390,9 @@ private fun LivePreview(
 }
 
 @Composable
-private fun Shutter(enabled: Boolean, onClick: () -> Unit) {
+private fun Shutter(enabled: Boolean, size: Dp, onClick: () -> Unit) {
     Box(
-        Modifier.size(66.dp).clip(CircleShape).background(if (enabled) Color.White else Color(0x99FFFFFF))
+        Modifier.size(size).clip(CircleShape).background(if (enabled) Color.White else Color(0x99FFFFFF))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Снять страницу" },
     )
