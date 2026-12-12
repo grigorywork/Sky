@@ -7,19 +7,32 @@ internal class PaperLighting private constructor(
     private val rows: Int,
     private val brightness: IntArray,
 ) {
-    fun at(x: Int, y: Int, width: Int, height: Int): Float {
-        val column = ((x + .5f) * columns / width - .5f).coerceIn(0f, columns - 1f)
-        val row = ((y + .5f) * rows / height - .5f).coerceIn(0f, rows - 1f)
-        val left = column.toInt()
-        val top = row.toInt()
-        val right = minOf(left + 1, columns - 1)
-        val bottom = minOf(top + 1, rows - 1)
-        val upper = interpolate(brightness[top * columns + left], brightness[top * columns + right], column - left)
-        val lower = interpolate(brightness[bottom * columns + left], brightness[bottom * columns + right], column - left)
-        return upper + (lower - upper) * (row - top)
+    fun scale(width: Int, height: Int): RasterLighting {
+        val horizontal = Array(rows) { FloatArray(width) }
+        for (x in 0 until width) {
+            val column = gridPosition(x, columns, width)
+            val left = column.toInt()
+            val right = minOf(left + 1, columns - 1)
+            for (row in 0 until rows) {
+                val start = brightness[row * columns + left]
+                horizontal[row][x] = start + (brightness[row * columns + right] - start) * (column - left)
+            }
+        }
+        return RasterLighting(horizontal, height)
     }
 
-    private fun interpolate(start: Int, end: Int, fraction: Float) = start + (end - start) * fraction
+    class RasterLighting(private val levels: Array<FloatArray>, private val height: Int) {
+        fun row(y: Int): RowLighting {
+            val position = gridPosition(y, levels.size, height)
+            val top = position.toInt()
+            val bottom = minOf(top + 1, levels.lastIndex)
+            return RowLighting(levels[top], levels[bottom], position - top)
+        }
+    }
+
+    class RowLighting(private val upper: FloatArray, private val lower: FloatArray, private val fraction: Float) {
+        operator fun get(x: Int): Float = upper[x] + (lower[x] - upper[x]) * fraction
+    }
 
     companion object {
         fun estimate(samples: IntArray, width: Int, height: Int): PaperLighting {
@@ -44,6 +57,9 @@ internal class PaperLighting private constructor(
         }
     }
 }
+
+private fun gridPosition(pixel: Int, cells: Int, size: Int): Float =
+    ((pixel + .5f) * cells / size - .5f).coerceIn(0f, cells - 1f)
 
 internal fun documentGray(intensity: Int, paper: Float): Int {
     val gain = (244f / paper.coerceAtLeast(1f)).coerceIn(1f, 1.65f)

@@ -23,12 +23,12 @@ class PageTonesTest {
             val paper = if (index % width < 24) 152 else 236
             if (index / width % 6 == 2) paper - 35 else paper
         }
-        val lighting = PaperLighting.estimate(samples, width, height)
-        val shadowPaper = lighting.at(5, 16, width, height)
-        val brightPaper = lighting.at(42, 16, width, height)
+        val paper = PaperLighting.estimate(samples, width, height).scale(width, height).row(16)
+        val shadowPaper = paper[5]
+        val brightPaper = paper[42]
         assertEquals(152f, shadowPaper, 0f)
         assertEquals(236f, brightPaper, 0f)
-        assertTrue(lighting.at(24, 16, width, height) in shadowPaper..brightPaper)
+        assertTrue(paper[24] in shadowPaper..brightPaper)
         val recoveredPaper = documentGray(152, shadowPaper)
         assertTrue(recoveredPaper > 235)
         assertTrue(recoveredPaper - documentGray(117, shadowPaper) >= 38)

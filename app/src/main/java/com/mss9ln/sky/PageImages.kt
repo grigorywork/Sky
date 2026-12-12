@@ -184,17 +184,19 @@ internal object PageImages {
         val sampleWidth = minOf(width, 48)
         val sampleHeight = minOf(height, 48)
         val lighting = PaperLighting.estimate(sampleLight(bitmap, sampleWidth, sampleHeight), sampleWidth, sampleHeight)
+            .scale(width, height)
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         if (whiteBackground) output.setHasAlpha(false)
         val row = IntArray(width)
         try {
             for (y in 0 until height) {
                 checkpoint()
+                val paper = lighting.row(y)
                 bitmap.getPixels(row, 0, width, 0, y, width, 1)
                 for (x in row.indices) {
                     val pixel = row[x]
                     val alpha = Color.alpha(pixel)
-                    val gray = documentGray(lightness(pixel), lighting.at(x, y, width, height))
+                    val gray = documentGray(lightness(pixel), paper[x])
                     val tone = if (whiteBackground) ontoWhite(gray, alpha) else gray
                     row[x] = Color.argb(if (whiteBackground) 255 else alpha, tone, tone, tone)
                 }
