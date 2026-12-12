@@ -2,33 +2,23 @@ package com.mss9ln.sky
 
 import java.util.UUID
 
-internal data class Contrast(val gain: Float, val bias: Float)
-
 internal enum class PageFilter(val label: String) {
     ORIGINAL("Оригинал"), AUTO("Авто"), GRAY("Серый"), MONO("Ч/Б");
 
-    fun colorMatrix(contrast: Contrast? = null): FloatArray? = when (this) {
+    fun colorMatrix(gain: Float = 1f): FloatArray? = when (this) {
         ORIGINAL -> null
-        AUTO -> contrast?.let { (gain, bias) ->
+        AUTO -> if (gain <= 1f) null else {
             floatArrayOf(
-                gain, 0f, 0f, 0f, bias,
-                0f, gain, 0f, 0f, bias,
-                0f, 0f, gain, 0f, bias,
+                gain, 0f, 0f, 0f, 0f,
+                0f, gain, 0f, 0f, 0f,
+                0f, 0f, gain, 0f, 0f,
                 0f, 0f, 0f, 1f, 0f,
             )
         }
-        GRAY -> luminance(1f, 0f)
-        MONO -> luminance(255f, -155f * 255f)
-    }
-
-    private fun luminance(contrast: Float, bias: Float): FloatArray {
-        val red = 0.299f * contrast
-        val green = 0.587f * contrast
-        val blue = 0.114f * contrast
-        return floatArrayOf(
-            red, green, blue, 0f, bias,
-            red, green, blue, 0f, bias,
-            red, green, blue, 0f, bias,
+        GRAY, MONO -> floatArrayOf(
+            .299f, .587f, .114f, 0f, 0f,
+            .299f, .587f, .114f, 0f, 0f,
+            .299f, .587f, .114f, 0f, 0f,
             0f, 0f, 0f, 1f, 0f,
         )
     }
@@ -60,6 +50,7 @@ internal data class Page(
     val crop: Crop = Crop.Full,
     val filter: PageFilter = PageFilter.ORIGINAL,
     val region: Crop = Crop.Full,
+    val paperSize: PaperSize? = null,
 ) {
     val preservesPdf get() = pdfIndex != null && region == Crop.Full && crop == Crop.Full && filter == PageFilter.ORIGINAL
 

@@ -37,8 +37,11 @@ internal class SkyPreferences(application: Application) {
         private set
     var lens by mutableStateOf(saved.getString("lens", null))
         private set
+    var paperSize by mutableStateOf(PaperSize.stored(saved.getString("paperSize", null)) ?: PaperSize.A4)
+        private set
 
     val edge get() = if (quality) 2200 else 1500
+    val exportOptions get() = ExportOptions(edge, paperSize)
 
     fun toggleGuides() {
         guides = !guides
@@ -64,10 +67,15 @@ internal class SkyPreferences(application: Application) {
         lens = value
         saved.edit().putString("lens", value).apply()
     }
+
+    fun choosePaperSize(value: PaperSize) {
+        paperSize = value
+        saved.edit().putString("paperSize", value.name).apply()
+    }
 }
 
 internal data class ImportRequest(val uris: List<Uri>)
-internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>)
+internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>, val options: ExportOptions)
 internal data class PreparedShare(val uri: Uri, val destination: ShareDestination)
 internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
@@ -194,7 +202,10 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             val (next, first) = withContext(Dispatchers.IO) {
                 val captured = store.capture(file, book && !replace)
                 val result = if (replace) {
-                    existing.map { if (it.id == replaceId) captured.single().copy(id = it.id) else it }
+                    existing.map {
+                        if (it.id == replaceId) captured.single().copy(id = it.id, paperSize = it.paperSize)
+                        else it
+                    }
                 } else {
                     existing + captured
                 }
@@ -216,6 +227,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     fun rotate() = edit { it.rotate() }
     fun filter(filter: PageFilter) = edit { it.copy(filter = filter) }
     fun crop(crop: Crop) = edit { it.copy(crop = crop) }
+    fun paperSize(size: PaperSize?) = edit { it.copy(paperSize = size) }
 
     fun remove() {
         val index = pages.indexOfFirst { it.id == selection }
@@ -256,7 +268,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         if (!canEdit()) return false
         val target = if (all) pages else listOfNotNull(current)
         if (target.isEmpty()) return false
-        pendingExport = ExportRequest(format, target)
+        pendingExport = ExportRequest(format, target, preferences.exportOptions)
         return true
     }
 
@@ -265,10 +277,12 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         pendingExport = null
         if (uri == null) return
         task("Экспорт не завершён") {
-            val edge = preferences.edge
             withContext(Dispatchers.IO) {
-                if (intoFolder) exporter.saveImages(application.contentResolver, uri, request.pages, request.format, edge)
-                else exporter.save(application.contentResolver, uri, request.pages, request.format, edge)
+                if (intoFolder) {
+                    exporter.saveImages(application.contentResolver, uri, request.pages, request.format, request.options.edge)
+                } else {
+                    exporter.save(application.contentResolver, uri, request.pages, request.format, request.options)
+                }
             }
             message = if (intoFolder) "Страницы сохранены" else "Файл сохранён"
         }
@@ -277,9 +291,9 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     fun share(destination: ShareDestination) {
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
-        val edge = preferences.edge
+        val options = preferences.exportOptions
         task("PDF не подготовлен") {
-            val file = withContext(Dispatchers.IO) { exporter.share(selected, edge) }
+            val file = withContext(Dispatchers.IO) { exporter.share(selected, options) }
             val uri = FileProvider.getUriForFile(application, application.packageName + ".files", file)
             preparedShare = PreparedShare(uri, destination)
         }
@@ -288,8 +302,16 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     fun openCloud(service: CloudService) {
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
-        val edge = preferences.edge
-        cloud.open(service) { exporter.upload(selected, edge) }
+        val options = preferences.exportOptions
+        cloud.open(service) { exporter.upload(selected, options) }
+    }
+
+    fun clearCache() {
+        if (!canEdit()) return
+        task("Не удалось очистить кэш") {
+            val removed = withContext(Dispatchers.IO) { exporter.clearCache() }
+            message = if (removed) "Кэш очищен" else "Кэш пуст"
+        }
     }
 
     fun clearShare() {

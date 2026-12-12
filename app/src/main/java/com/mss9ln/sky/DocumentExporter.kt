@@ -13,6 +13,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.util.Matrix
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -24,11 +25,13 @@ internal enum class ExportFormat(val extension: String, val mime: String, val la
     JPEG("jpg", "image/jpeg", "JPEG"),
 }
 
+internal data class ExportOptions(val edge: Int, val paperSize: PaperSize)
+
 internal class DocumentExporter(private val store: DocumentStore, private val cacheDir: File) {
-    fun save(resolver: ContentResolver, uri: Uri, pages: List<Page>, format: ExportFormat, edge: Int) {
+    fun save(resolver: ContentResolver, uri: Uri, pages: List<Page>, format: ExportFormat, options: ExportOptions) {
         withTemporaryFile { file ->
-            if (format == ExportFormat.PDF) writePdf(pages, edge, file)
-            else file.outputStream().use { writeImage(pages.single(), format, edge, it) }
+            if (format == ExportFormat.PDF) writePdf(pages, options, file)
+            else file.outputStream().use { writeImage(pages.single(), format, options.edge, it) }
             val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
             output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
         }
@@ -54,17 +57,32 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    fun share(pages: List<Page>, edge: Int): File = preparePdf(pages, edge, "shared")
+    fun share(pages: List<Page>, options: ExportOptions): File = preparePdf(pages, options, SHARED)
 
-    fun upload(pages: List<Page>, edge: Int): File = preparePdf(pages, edge, "cloud")
+    fun upload(pages: List<Page>, options: ExportOptions): File = preparePdf(pages, options, CLOUD)
 
-    private fun preparePdf(pages: List<Page>, edge: Int, directory: String): File {
+    fun clearCache(): Boolean {
+        val exports = listOf(SHARED, CLOUD).flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
+        val staging = cacheDir.listFiles().orEmpty().filter {
+            it.name.startsWith(EXPORT_TEMP) || it.name.startsWith("sky-capture-")
+        }
+        var removed = false
+        var failed = false
+        for (file in (exports + staging).filter(File::isFile)) {
+            if (file.delete()) removed = true
+            else if (file.exists()) failed = true
+        }
+        if (failed) throw IOException("Временные файлы не удалены")
+        return removed
+    }
+
+    private fun preparePdf(pages: List<Page>, options: ExportOptions, directory: String): File {
         val shared = File(cacheDir, directory).apply { mkdirs() }
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::delete)
         val output = File.createTempFile("Sky-", ".pdf", shared)
         try {
-            writePdf(pages, edge, output)
+            writePdf(pages, options, output)
             return output
         } catch (error: Exception) {
             output.delete()
@@ -72,7 +90,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    private fun writePdf(pages: List<Page>, edge: Int, file: File) {
+    private fun writePdf(pages: List<Page>, options: ExportOptions, file: File) {
         require(pages.isNotEmpty())
         PDDocument(scratchMemory()).use { output ->
             OriginalPdf(output).use { original ->
@@ -80,7 +98,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                     if (page.preservesPdf) original.copyPage(store.source(page), page)
                     else {
                         original.close()
-                        writeBitmapPage(output, page, edge)
+                        writeBitmapPage(output, page, options)
                     }
                 }
             }
@@ -103,14 +121,28 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 cloner = PDFCloneUtility(output)
             }
             val page = requireNotNull(document).getPage(requireNotNull(edit.pdfIndex))
-            val content = PDPage(page.mediaBox).apply {
-                cropBox = page.cropBox
+            val crop = page.cropBox
+            val bounds = edit.paperSize?.points(crop.width > crop.height)
+            val target = bounds?.let { PDRectangle(it.width, it.height) }
+            val content = PDPage(target ?: page.mediaBox).apply {
+                cropBox = target ?: crop
                 rotation = ((page.rotation + edit.turns * 90) % 360 + 360) % 360
                 setContents(page.contentStreams.asSequence().toList())
             }
             val imported = output.importPage(content)
             page.resources?.let { resources ->
                 imported.resources = PDResources(requireNotNull(cloner).cloneForNewDocument(resources) as COSDictionary)
+            }
+            if (bounds != null) {
+                val fit = bounds.fit(crop.width, crop.height)
+                PDPageContentStream(output, imported, PDPageContentStream.AppendMode.PREPEND, true).use { stream ->
+                    stream.transform(Matrix(
+                        fit.scale, 0f, 0f, fit.scale,
+                        fit.x - crop.lowerLeftX * fit.scale, fit.y - crop.lowerLeftY * fit.scale,
+                    ))
+                    stream.addRect(crop.lowerLeftX, crop.lowerLeftY, crop.width, crop.height)
+                    stream.clip()
+                }
             }
         }
 
@@ -122,16 +154,22 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    private fun writeBitmapPage(output: PDDocument, source: Page, edge: Int) {
-        val image = PageImages.render(store.source(source), source, edge, applyFilter = true)
+    private fun writeBitmapPage(output: PDDocument, source: Page, options: ExportOptions) {
+        val image = PageImages.render(store.source(source), source, options.edge, applyFilter = true)
         try {
-            val scale = 842f / maxOf(image.width, image.height)
-            val bounds = PDRectangle(image.width * scale, image.height * scale)
-            val page = PDPage(bounds)
+            val paper = source.paperSize ?: options.paperSize.takeIf { source.pdfIndex == null }
+            val bounds = if (paper != null) {
+                paper.points(image.width > image.height)
+            } else {
+                val scale = 842f / maxOf(image.width, image.height)
+                PaperBounds(image.width * scale, image.height * scale)
+            }
+            val fit = bounds.fit(image.width.toFloat(), image.height.toFloat())
+            val page = PDPage(PDRectangle(bounds.width, bounds.height))
             output.addPage(page)
             val jpeg = JPEGFactory.createFromImage(output, image, 0.9f)
             PDPageContentStream(output, page).use { stream ->
-                stream.drawImage(jpeg, 0f, 0f, bounds.width, bounds.height)
+                stream.drawImage(jpeg, fit.x, fit.y, image.width * fit.scale, image.height * fit.scale)
             }
         } finally {
             image.recycle()
@@ -152,11 +190,17 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     }
 
     private inline fun withTemporaryFile(block: (File) -> Unit) {
-        val file = File.createTempFile("sky-export-", ".tmp", cacheDir)
+        val file = File.createTempFile(EXPORT_TEMP, ".tmp", cacheDir)
         try {
             block(file)
         } finally {
             file.delete()
         }
+    }
+
+    private companion object {
+        const val SHARED = "shared"
+        const val CLOUD = "cloud"
+        const val EXPORT_TEMP = "sky-export-"
     }
 }

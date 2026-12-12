@@ -38,6 +38,7 @@ internal class DocumentStore(directory: File) {
                 crop = entry.getJSONArray("crop").toCrop(),
                 filter = PageFilter.valueOf(entry.getString("filter")),
                 region = entry.optJSONArray("region")?.toCrop() ?: Crop.Full,
+                paperSize = PaperSize.stored(entry.optString("paperSize")),
             )
         }
     }
@@ -53,6 +54,7 @@ internal class DocumentStore(directory: File) {
                 put("filter", page.filter.name)
                 put("crop", page.crop.toJson())
                 if (page.region != Crop.Full) put("region", page.region.toJson())
+                page.paperSize?.let { put("paperSize", it.name) }
             })
         }
         val output = index.startWrite()

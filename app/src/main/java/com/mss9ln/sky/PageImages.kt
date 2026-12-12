@@ -36,7 +36,9 @@ internal object PageImages {
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
             bitmap = bitmap.cropTo(page.crop)
-            if (applyFilter) {
+            if (applyFilter && page.filter == PageFilter.MONO) {
+                bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground))
+            } else if (applyFilter) {
                 val matrix = filterMatrix(bitmap, page.filter)
                 if (matrix != null || (whiteBackground && bitmap.hasAlpha())) {
                     val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
@@ -68,32 +70,58 @@ internal object PageImages {
 
     fun filterMatrix(bitmap: Bitmap, filter: PageFilter): FloatArray? {
         if (filter != PageFilter.AUTO) return filter.colorMatrix()
-        val bins = IntArray(256)
-        val columns = minOf(bitmap.width, 24)
-        val rows = minOf(bitmap.height, 24)
-        for (row in 0 until rows) {
-            for (column in 0 until columns) {
-                val pixel = bitmap.getPixel(column * bitmap.width / columns, row * bitmap.height / rows)
-                val intensity = (77 * Color.red(pixel) + 150 * Color.green(pixel) + 29 * Color.blue(pixel)) / 256
-                val alpha = Color.alpha(pixel)
-                val onWhite = (intensity * alpha + 255 * (255 - alpha)) / 255
-                bins[onWhite]++
-            }
-        }
-        val tail = (columns * rows * 0.02f).roundToInt()
-        fun percentile(count: Int): Int {
-            var seen = 0
-            return bins.indexOfFirst {
-                seen += it
-                seen > count
-            }.coerceAtLeast(0)
-        }
-        val dark = percentile(tail)
-        val light = percentile(columns * rows - 1 - tail)
-        if (light - dark < 12) return null
-        val gain = (255f / (light - dark)).coerceAtMost(2f)
-        return filter.colorMatrix(Contrast(gain, -dark * gain))
+        val width = minOf(bitmap.width, 24)
+        val height = minOf(bitmap.height, 24)
+        return filter.colorMatrix(automaticColorGain(sampleLight(bitmap, width, height)))
     }
+
+    fun monochrome(bitmap: Bitmap, whiteBackground: Boolean, checkpoint: () -> Unit = {}): Bitmap {
+        val width = bitmap.width
+        val height = bitmap.height
+        val sampleWidth = minOf(width, 48)
+        val sampleHeight = minOf(height, 48)
+        val lighting = PaperLighting.estimate(sampleLight(bitmap, sampleWidth, sampleHeight), sampleWidth, sampleHeight)
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val row = IntArray(width)
+        try {
+            for (y in 0 until height) {
+                checkpoint()
+                bitmap.getPixels(row, 0, width, 0, y, width, 1)
+                for (x in row.indices) {
+                    val pixel = row[x]
+                    val alpha = Color.alpha(pixel)
+                    val gray = documentGray(lightness(pixel), lighting.at(x, y, width, height))
+                    val tone = if (whiteBackground) ontoWhite(gray, alpha) else gray
+                    row[x] = Color.argb(if (whiteBackground) 255 else alpha, tone, tone, tone)
+                }
+                output.setPixels(row, 0, width, 0, y, width, 1)
+            }
+            return output
+        } catch (error: Exception) {
+            output.recycle()
+            throw error
+        }
+    }
+
+    private fun sampleLight(bitmap: Bitmap, width: Int, height: Int): IntArray {
+        val pixels = IntArray(width * height)
+        val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        try {
+            scaled.getPixels(pixels, 0, width, 0, 0, width, height)
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+        for (index in pixels.indices) {
+            val pixel = pixels[index]
+            pixels[index] = ontoWhite(lightness(pixel), Color.alpha(pixel))
+        }
+        return pixels
+    }
+
+    private fun lightness(pixel: Int): Int =
+        (77 * Color.red(pixel) + 150 * Color.green(pixel) + 29 * Color.blue(pixel) + 128) / 256
+
+    private fun ontoWhite(intensity: Int, alpha: Int) = (intensity * alpha + 255 * (255 - alpha)) / 255
 
     private fun bounds(file: File) = BitmapFactory.Options().apply {
         inJustDecodeBounds = true

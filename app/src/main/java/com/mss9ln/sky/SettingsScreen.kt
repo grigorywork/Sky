@@ -61,10 +61,13 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
     onLenses: () -> Unit,
     onMessage: (String) -> Unit,
+    canClearCache: Boolean,
+    onClearCache: () -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf("Камера") }
     var about by rememberSaveable { mutableStateOf(false) }
     var themes by remember { mutableStateOf(false) }
+    var paperMenu by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -81,6 +84,20 @@ internal fun SettingsScreen(
             }
         }
         SettingsGroup("PDF", open, { open = it }) {
+            Box {
+                Setting("Формат", onClick = { paperMenu = true }) { Text(preferences.paperSize.name) }
+                DropdownMenu(expanded = paperMenu, onDismissRequest = { paperMenu = false }) {
+                    PaperSize.entries.forEach { size ->
+                        DropdownMenuItem(
+                            text = { Text(size.name) },
+                            onClick = {
+                                preferences.choosePaperSize(size)
+                                paperMenu = false
+                            },
+                        )
+                    }
+                }
+            }
             Setting("Качество", onClick = preferences::toggleQuality) {
                 Text(if (preferences.quality) "Высокое" else "Обычное")
             }
@@ -98,6 +115,9 @@ internal fun SettingsScreen(
                 }
             }
             LauncherIconSetting(onMessage)
+        }
+        SettingsGroup("Хранилище", open, { open = it }) {
+            Setting("Очистить кэш", enabled = canClearCache, onClick = onClearCache) {}
         }
         TextButton(onClick = { about = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.about))
@@ -174,9 +194,9 @@ private fun SettingsGroup(
 }
 
 @Composable
-private fun Setting(label: String, onClick: () -> Unit, value: @Composable RowScope.() -> Unit) {
+private fun Setting(label: String, enabled: Boolean = true, onClick: () -> Unit, value: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

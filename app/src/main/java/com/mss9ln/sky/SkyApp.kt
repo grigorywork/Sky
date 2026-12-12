@@ -286,6 +286,8 @@ private fun SkyDestination(
             onBack = { model.show(model.settingsBack) },
             onLenses = { model.show(SkyScreen.CAMERA); onLensSheet(true) },
             onMessage = model::showMessage,
+            canClearCache = !model.busy,
+            onClearCache = model::clearCache,
         )
     }
 }

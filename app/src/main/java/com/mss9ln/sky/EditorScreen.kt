@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -38,12 +39,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -68,6 +71,8 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -102,6 +107,7 @@ internal fun EditorScreen(
     var menu by remember { mutableStateOf(false) }
     var destinations by remember { mutableStateOf(false) }
     var imageFormat by remember { mutableStateOf<ExportFormat?>(null) }
+    var paperMenu by remember { mutableStateOf(false) }
     val page = model.current
     val enabled = !model.busy && model.pendingExport == null
 
@@ -171,6 +177,7 @@ internal fun EditorScreen(
                             CloudService.entries.forEach { service ->
                                 DropdownMenuItem(text = { Text(service.title) }, onClick = { item { onCloud(service) } })
                             }
+                            DropdownMenuItem(text = { Text("Формат страницы") }, onClick = { item { paperMenu = true } })
                             DropdownMenuItem(text = { Text("PNG") }, onClick = { item { imageFormat = ExportFormat.PNG } })
                             DropdownMenuItem(text = { Text("JPEG") }, onClick = { item { imageFormat = ExportFormat.JPEG } })
                             DropdownMenuItem(text = { Text("Переснять") }, onClick = { item(model::showReplacement) })
@@ -180,6 +187,29 @@ internal fun EditorScreen(
                 }
             }
         }
+    }
+
+    if (paperMenu && page != null) {
+        AlertDialog(
+            onDismissRequest = { paperMenu = false },
+            title = { Text("Формат страницы") },
+            text = {
+                val default = if (page.pdfIndex == null) "По умолчанию · " + model.preferences.paperSize.name else "Из файла"
+                Column(Modifier.heightIn(max = 336.dp).verticalScroll(rememberScrollState())) {
+                    (listOf(null) + PaperSize.entries).forEach { size ->
+                        DropdownMenuItem(
+                            text = { Text(size?.name ?: default) },
+                            trailingIcon = { if (size == page.paperSize) Icon(Icons.Filled.Check, "Выбран") },
+                            onClick = {
+                                paperMenu = false
+                                model.paperSize(size)
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
 
     if (destinations) {
@@ -297,16 +327,33 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
 private fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
     val result by pageBitmap(file, page, edge)
     val bitmap = result?.getOrNull()
+    val mono by key(bitmap, page.filter) {
+        produceState<Bitmap?>(null) {
+            if (bitmap == null || page.filter != PageFilter.MONO) return@produceState
+            value = withContext(PreviewDispatcher) {
+                val context = currentCoroutineContext()
+                try {
+                    PageImages.monochrome(bitmap, whiteBackground = false, checkpoint = context::ensureActive)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    }
     val previewModifier = if (edge > 160) {
         val opacity by animateFloatAsState(if (bitmap != null) 1f else 0f, tween(140), label = "Page preview")
         modifier.graphicsLayer { alpha = opacity }
     } else modifier
     if (bitmap != null) {
-        val color = remember(bitmap, page.filter) {
-            PageImages.filterMatrix(bitmap, page.filter)?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+        val color = remember(bitmap, mono, page.filter) {
+            if (mono != null) null else PageImages.filterMatrix(bitmap, page.filter)?.let {
+                ColorFilter.colorMatrix(ColorMatrix(it))
+            }
         }
         Image(
-            bitmap.asImageBitmap(), contentDescription = null, modifier = previewModifier,
+            (mono ?: bitmap).asImageBitmap(), contentDescription = null, modifier = previewModifier,
             contentScale = ContentScale.Fit, colorFilter = color,
         )
     } else if (result?.isFailure == true && edge > 160) {
