@@ -18,6 +18,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.Files
 
 internal enum class ExportFormat(val extension: String, val mime: String, val label: String) {
     PDF("pdf", "application/pdf", "PDF"),
@@ -57,7 +58,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    fun share(pages: List<Page>, options: ExportOptions): File = preparePdf(pages, options, SHARED)
+    fun share(pages: List<Page>, options: ExportOptions, name: String): File =
+        preparePdf(pages, options, SHARED, requireNotNull(pdfFileName(name)))
 
     fun upload(pages: List<Page>, options: ExportOptions): File = preparePdf(pages, options, CLOUD)
 
@@ -69,24 +71,26 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
         var removed = false
         var failed = false
-        for (file in (exports + staging).filter(File::isFile)) {
-            if (file.delete()) removed = true
+        val entries = exports + staging.filter(File::isFile)
+        for (file in entries) {
+            if (file.deleteRecursively()) removed = true
             else if (file.exists()) failed = true
         }
         if (failed) throw IOException("Временные файлы не удалены")
         return removed
     }
 
-    private fun preparePdf(pages: List<Page>, options: ExportOptions, directory: String): File {
+    private fun preparePdf(pages: List<Page>, options: ExportOptions, directory: String, name: String? = null): File {
         val shared = File(cacheDir, directory).apply { mkdirs() }
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-        shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::delete)
-        val output = File.createTempFile("Sky-", ".pdf", shared)
+        shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::deleteRecursively)
+        val session = name?.let { Files.createTempDirectory(shared.toPath(), "send-").toFile() }
+        val output = if (session == null) File.createTempFile("Sky-", ".pdf", shared) else File(session, requireNotNull(name))
         try {
             writePdf(pages, options, output)
             return output
         } catch (error: Exception) {
-            output.delete()
+            if (session != null) session.deleteRecursively() else output.delete()
             throw error
         }
     }

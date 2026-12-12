@@ -28,6 +28,7 @@ internal data class CloudPanel(
     val retryUpload: Boolean = false,
     val percent: Int? = null,
     val uploadedName: String? = null,
+    val filename: String = "Sky",
 ) {
     val folder get() = path.last()
 }
@@ -44,7 +45,8 @@ internal class CloudUpload(private val scope: CoroutineScope) {
     fun open(service: CloudService, prepare: () -> File) {
         if (panel != null) return
         this.prepare = prepare
-        panel = CloudPanel(service)
+        val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+        panel = CloudPanel(service, filename = "Sky-" + date + "-" + UUID.randomUUID().toString().take(6))
     }
 
     fun close() {
@@ -78,7 +80,7 @@ internal class CloudUpload(private val scope: CoroutineScope) {
             return
         }
         token = credential
-        panel = CloudPanel(service, stage = CloudStage.FOLDERS)
+        panel = CloudPanel(service, stage = CloudStage.FOLDERS, filename = current.filename)
         loadFolders()
     }
 
@@ -127,12 +129,14 @@ internal class CloudUpload(private val scope: CoroutineScope) {
         val access = token ?: return
         val create = prepare ?: return
         if (state.stage != CloudStage.FOLDERS || state.busy) return
+        val name = pdfFileName(state.filename) ?: return
+        if (document?.name != name) discardDocument()
         panel = state.copy(stage = CloudStage.UPLOAD, busy = true, error = null, percent = null)
         scope.launch {
             try {
                 val uploaded = withContext(Dispatchers.IO) {
                     val context = currentCoroutineContext()
-                    val file = document ?: prepareDocument(create, context::ensureActive).also { document = it }
+                    val file = document ?: prepareDocument(create, name, context::ensureActive).also { document = it }
                     var previous = 0
                     drives.getValue(state.service).upload(access, state.folder, file, context::ensureActive) { sent ->
                         val percent = (100 * sent / file.size.coerceAtLeast(1)).toInt().coerceIn(0, 99)
@@ -158,11 +162,19 @@ internal class CloudUpload(private val scope: CoroutineScope) {
         }
     }
 
-    private fun prepareDocument(create: () -> File, checkpoint: () -> Unit): CloudDocument {
+    fun rename(value: String) {
+        val current = panel ?: return
+        if (current.stage != CloudStage.FOLDERS || current.busy) return
+        panel = current.copy(
+            filename = value,
+            error = if (current.retryUpload) null else current.error,
+            retryUpload = current.retryUpload && pdfFileName(value) == document?.name,
+        )
+    }
+
+    private fun prepareDocument(create: () -> File, name: String, checkpoint: () -> Unit): CloudDocument {
         val file = create()
         try {
-            val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-            val name = "Sky-" + date + "-" + UUID.randomUUID().toString().take(6) + ".pdf"
             return CloudDocument(file, name, checkpoint)
         } catch (error: Exception) {
             file.delete()
@@ -175,7 +187,7 @@ internal class CloudUpload(private val scope: CoroutineScope) {
         if ((error as? CloudFailure)?.status == 401) {
             discardDocument()
             token = null
-            panel = CloudPanel(state.service, error = message)
+            panel = CloudPanel(state.service, error = message, filename = state.filename)
         } else {
             panel = state.copy(busy = false, error = message)
         }

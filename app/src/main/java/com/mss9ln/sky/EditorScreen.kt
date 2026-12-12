@@ -42,6 +42,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,13 +107,14 @@ internal fun EditorScreen(
     onAppend: () -> Unit,
     onPdf: () -> Unit,
     onImages: (ExportFormat, Boolean) -> Unit,
-    onShare: () -> Unit,
+    onShare: (String) -> Unit,
     onCloud: (CloudService) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     var imagesOpen by remember { mutableStateOf(false) }
     var paperMenu by remember { mutableStateOf(false) }
+    var shareName by rememberSaveable { mutableStateOf<String?>(null) }
     val page = model.current
     val enabled = !model.busy && model.pendingExport == null
 
@@ -208,7 +211,7 @@ internal fun EditorScreen(
                             CloudService.entries.forEach { service ->
                                 DropdownMenuItem(text = { Text(service.title) }, onClick = { item { onCloud(service) } })
                             }
-                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item(onShare) })
+                            DropdownMenuItem(text = { Text("Поделиться") }, onClick = { item { shareName = "Sky" } })
                         }
                     }
                 }
@@ -234,6 +237,29 @@ internal fun EditorScreen(
             imagesOpen = false
             onImages(format, all)
         }
+    }
+    shareName?.let { name ->
+        val filename = pdfFileName(name)
+        AlertDialog(
+            onDismissRequest = { shareName = null },
+            title = { Text("Имя PDF") },
+            text = {
+                OutlinedTextField(
+                    value = name, onValueChange = { shareName = it },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Название") }, isError = name.isNotEmpty() && filename == null,
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = filename != null, onClick = {
+                    if (filename != null) {
+                        shareName = null
+                        onShare(filename)
+                    }
+                }) { Text("Поделиться") }
+            },
+            dismissButton = { TextButton(onClick = { shareName = null }) { Text("Отмена") } },
+        )
     }
 }
 

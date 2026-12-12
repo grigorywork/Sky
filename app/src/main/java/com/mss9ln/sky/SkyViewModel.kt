@@ -287,12 +287,12 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         }
     }
 
-    fun share() {
+    fun share(name: String) {
         if (!canEdit() || pages.isEmpty()) return
         val selected = pages
         val options = preferences.exportOptions
         task("PDF не подготовлен") {
-            val file = withContext(Dispatchers.IO) { exporter.share(selected, options) }
+            val file = withContext(Dispatchers.IO) { exporter.share(selected, options, name) }
             preparedShare = FileProvider.getUriForFile(application, application.packageName + ".files", file)
         }
     }

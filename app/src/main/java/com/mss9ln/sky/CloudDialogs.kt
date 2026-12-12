@@ -185,19 +185,29 @@ private fun ConnectDialog(upload: CloudUpload, panel: CloudPanel) {
 
 @Composable
 private fun FolderDialog(upload: CloudUpload, panel: CloudPanel) {
+    val validName = pdfFileName(panel.filename) != null
     AlertDialog(
         onDismissRequest = upload::close,
         title = { Text(panel.service.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(panel.folder.name)
+                OutlinedTextField(
+                    value = panel.filename,
+                    onValueChange = upload::rename,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !panel.busy,
+                    singleLine = true,
+                    label = { Text("Имя PDF") },
+                    isError = panel.filename.isNotEmpty() && !validName,
+                )
                 if (panel.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 panel.error?.let { Text(it) }
                 if (panel.path.size > 1) {
                     TextButton(enabled = !panel.busy, onClick = upload::parent) { Text("Папка выше") }
                 }
                 if (panel.folders.isNotEmpty() || panel.next != null) {
-                    LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                    LazyColumn(Modifier.heightIn(max = 160.dp)) {
                         items(panel.folders, key = CloudFolder::id) { folder ->
                             TextButton(
                                 enabled = !panel.busy,
@@ -216,7 +226,7 @@ private fun FolderDialog(upload: CloudUpload, panel: CloudPanel) {
             }
         },
         confirmButton = {
-            TextButton(enabled = !panel.busy, onClick = upload::upload) {
+            TextButton(enabled = !panel.busy && validName, onClick = upload::upload) {
                 Text(if (panel.retryUpload) "Повторить" else "Загрузить сюда")
             }
         },
