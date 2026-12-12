@@ -15,6 +15,10 @@ internal object ImageContainer {
             }
             "image/png" -> input(file).use(::png)
             "image/webp" -> input(file).use { webp(it, file.length()) }
+            "image/heif", "image/heic", "image/avif",
+            "image/heif-sequence", "image/heic-sequence", "image/avif-sequence" -> input(file).use { bytes ->
+                IsoImageBoxes().apply { read(bytes, file.length()) }.complete
+            }
             else -> true
         }
     } catch (_: EOFException) {
@@ -205,6 +209,40 @@ internal object ImageContainer {
             if (length > 0 && (tag == "VP8 " || tag == "VP8L" || tag == "ANMF")) pixels = true
         }
         return remaining == 0L && pixels
+    }
+
+    private class IsoImageBoxes {
+        private var fileType = false
+        private var imageData = false
+        val complete get() = fileType && imageData
+
+        fun read(input: DataInputStream, length: Long, metadata: Boolean = false) {
+            var remaining = length
+            while (remaining > 0) {
+                if (remaining < 8) throw EOFException()
+                val size32 = input.readInt().toLong() and UINT_MASK
+                val tag = input.tag()
+                val header = if (size32 == 1L) 16L else 8L
+                if (remaining < header) throw EOFException()
+                val size = when (size32) {
+                    0L -> remaining
+                    1L -> input.readLong()
+                    else -> size32
+                }
+                if (size < header || size > remaining) throw EOFException()
+                val content = size - header
+                if (tag == "meta" && !metadata) {
+                    if (content < 4) throw EOFException()
+                    input.skipFully(4)
+                    read(input, content - 4, metadata = true)
+                } else {
+                    if (tag == "ftyp" && !metadata && content >= 8) fileType = true
+                    if (tag == (if (metadata) "idat" else "mdat") && content > 0) imageData = true
+                    input.skipFully(content)
+                }
+                remaining -= size
+            }
+        }
     }
 
     private fun DataInputStream.tag() = ByteArray(4).also(::readFully).toString(Charsets.US_ASCII)

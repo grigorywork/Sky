@@ -5,6 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.util.Base64
 
 class ImageContainerTest {
@@ -34,6 +36,33 @@ class ImageContainerTest {
         assertTrue(complete(webp, "image/webp"))
         assertFalse(complete(webp.copyOf(webp.size - 4), "image/webp"))
     }
+
+    @Test
+    fun heicRequiresImageDataWithinTheDeclaredSize() {
+        val type = box("ftyp", "heic".toByteArray() + ByteArray(4))
+        val heic = type + box("free", byteArrayOf(1)) + box("mdat", byteArrayOf(1, 2, 3), extended = true)
+        assertTrue(complete(heic, "image/heic"))
+        assertFalse(complete(heic.copyOf(heic.size - 1), "image/heif"))
+        assertFalse(complete(type + box("meta", ByteArray(4)), "image/heic"))
+    }
+
+    @Test
+    fun avifCanStoreItsImageDataInsideMetadata() {
+        val type = box("ftyp", "avif".toByteArray() + ByteArray(4))
+        val metadata = box("meta", ByteArray(4) + box("idat", byteArrayOf(1, 2)))
+        assertTrue(complete(type + metadata, "image/avif"))
+        assertFalse(complete(type + metadata + byteArrayOf(1, 2, 3), "image/avif"))
+    }
+
+    private fun box(tag: String, data: ByteArray, extended: Boolean = false): ByteArray =
+        ByteArrayOutputStream().apply {
+            DataOutputStream(this).use { output ->
+                output.writeInt(if (extended) 1 else data.size + 8)
+                output.writeBytes(tag)
+                if (extended) output.writeLong(data.size + 16L)
+                output.write(data)
+            }
+        }.toByteArray()
 
     private fun decode(fixture: String): ByteArray = Base64.getDecoder().decode(fixture)
 
