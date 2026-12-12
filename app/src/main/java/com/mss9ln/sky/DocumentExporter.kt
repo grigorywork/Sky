@@ -175,10 +175,14 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
 
     private fun writePdf(pages: List<Page>, options: ExportOptions, file: File, checkpoint: () -> Unit = {}) {
         require(pages.isNotEmpty())
+        val nativePages = if (options.searchable) {
+            pages.filter(Page::preservesPdf).groupBy(Page::source) { requireNotNull(it.pdfIndex) }
+                .mapValues { (_, indexes) -> indexes.toSet() }
+        } else emptyMap()
         PDDocument(scratchMemory()).use { output ->
             var textLayer: TextLayer? = null
             try {
-                OriginalPdf(output).use { original ->
+                OriginalPdf(output, nativePages).use { original ->
                     for (page in pages) {
                         checkpoint()
                         val source = store.source(page)
@@ -208,7 +212,10 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
 
     private fun scratchMemory() = MemoryUsageSetting.setupTempFileOnly().setTempDir(cacheDir)
 
-    private inner class OriginalPdf(private val output: PDDocument) : Closeable {
+    private inner class OriginalPdf(
+        private val output: PDDocument,
+        private val nativePages: Map<String, Set<Int>>,
+    ) : Closeable {
         private var document: PDDocument? = null
         private var source: File? = null
         private var cloner: ResourceCloner? = null
@@ -241,9 +248,11 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 readPage(file, edit)
                 val input = requireNotNull(document)
                 val found = BitSet(input.numberOfPages)
+                val required = nativePages.getValue(edit.source)
                 val stripper = object : PDFTextStripper() {
-                    override fun startPage(page: PDPage) {
+                    override fun processPage(page: PDPage) {
                         checkpoint()
+                        if (currentPageNo - 1 in required) super.processPage(page)
                     }
 
                     override fun processTextPosition(text: TextPosition) {
