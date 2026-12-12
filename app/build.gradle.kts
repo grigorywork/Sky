@@ -22,8 +22,8 @@ android {
         applicationId = "com.mss9ln.sky"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.1"
+        versionCode = 7
+        versionName = "0.4.2"
         manifestPlaceholders["YANDEX_CLIENT_ID"] = yandexId
         manifestPlaceholders["YANDEX_LOGIN_ENABLED"] = (yandexId != "sky-unconfigured").toString()
     }

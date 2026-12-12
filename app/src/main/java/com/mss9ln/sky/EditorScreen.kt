@@ -173,23 +173,26 @@ internal fun EditorScreen(
                     }
                 }
             } else {
-                Box(
-                    (if (compact) Modifier.height(164.dp) else Modifier.weight(1f)).fillMaxWidth()
+                Column(
+                    (if (compact) Modifier else Modifier.weight(1f)).fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
-                    PreviewImage(model.source(page), page, 960, Modifier.fillMaxSize().padding(8.dp))
                     FilledTonalButton(
                         onClick = { paperMenu = true },
                         enabled = enabled,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp)
+                        modifier = Modifier.align(Alignment.End).padding(end = 4.dp)
                             .heightIn(min = 48.dp).semantics { contentDescription = "Формат страницы" },
                     ) {
                         Text(page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла")
                     }
+                    PreviewImage(
+                        model.source(page), page, 960,
+                        (if (compact) Modifier.height(164.dp) else Modifier.weight(1f)).fillMaxWidth().padding(8.dp),
+                    )
                     if (page.pdfIndex != null && !page.preservesPdf) {
                         Text(
                             "PDF → изображение",
-                            Modifier.align(Alignment.BottomCenter).clip(RoundedCornerShape(10.dp))
+                            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp).clip(RoundedCornerShape(10.dp))
                                 .background(MaterialTheme.colorScheme.surface).padding(5.dp),
                             style = MaterialTheme.typography.labelSmall,
                         )
