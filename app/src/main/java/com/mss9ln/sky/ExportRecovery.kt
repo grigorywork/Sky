@@ -1,5 +1,6 @@
 package com.mss9ln.sky
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.ContentResolver
 import android.content.Intent
@@ -23,7 +24,7 @@ internal class ExportRecovery(application: Application) {
             putInt("edge", settings.getInt("edge", 0))
             putString("paper", settings.getString("paper", null))
             putBoolean("searchable", settings.getBoolean("searchable", false))
-        }) ?: return null
+        })?.takeUnless { it.intoFolder } ?: return null
         return PendingFileExport(uri, request, settings.getInt("release", 0))
     }
 
@@ -61,8 +62,10 @@ internal class ExportRecovery(application: Application) {
         return null
     }
 
+    @SuppressLint("ApplySharedPref")
     fun finish(export: PendingFileExport) {
         release(export.uri, export.releaseFlags)
+        // Clear the journal on disk before removing its payload.
         settings.edit().clear().commit()
         payload.delete()
         cleanStaging()

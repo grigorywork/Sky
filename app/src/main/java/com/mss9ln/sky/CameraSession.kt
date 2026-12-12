@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import android.annotation.SuppressLint
+import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
@@ -22,6 +23,7 @@ import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -96,14 +98,19 @@ internal class CameraPreview(
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
         configureTransform()
+        val owner = WeakReference(this)
         lateinit var next: CameraSession
+        fun currentView() = owner.get()?.takeIf { it.worker === next }
         next = CameraSession(
-            context.applicationContext, lens, texture,
-            onReady = { if (worker === next) onReady(it) },
-            onError = { if (worker === next) onError(it) },
-            onPhoto = { if (worker === next) onPhoto(it) else it.delete() },
-            onCaptureFailed = { if (worker === next) onCaptureFailed() },
-            onStopped = { if (worker === next) worker = null },
+            context.applicationContext as Application, lens, texture,
+            onReady = { currentView()?.onReady?.invoke(it) },
+            onError = { currentView()?.onError?.invoke(it) },
+            onPhoto = { file ->
+                val view = currentView()
+                if (view != null) view.onPhoto(file) else file.delete()
+            },
+            onCaptureFailed = { currentView()?.onCaptureFailed?.invoke() },
+            onStopped = { currentView()?.worker = null },
         )
         worker = next
         CameraQueue.request(next)
@@ -180,7 +187,7 @@ private object CameraQueue {
 }
 
 private class CameraSession(
-    private val context: Context,
+    private val application: Application,
     private val lens: Lens,
     val texture: SurfaceTexture,
     private val onReady: (Boolean) -> Unit,
@@ -217,7 +224,7 @@ private class CameraSession(
                 previewSurface = Surface(texture)
                 imageReader = jpegReader(lens.jpeg)
                 opening = true
-                context.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
+                application.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
             } catch (_: Exception) {
                 opening = false
                 fail("Камера не открылась")
@@ -385,7 +392,7 @@ private class CameraSession(
             val image = reader.acquireNextImage() ?: return
             image.use {
                 if (!capturing || closed.get()) return
-                val photo = File.createTempFile("sky-capture-", ".jpg", context.cacheDir)
+                val photo = File.createTempFile("sky-capture-", ".jpg", application.cacheDir)
                 try {
                     val bytes = image.planes[0].buffer
                     photo.outputStream().channel.use { channel ->
