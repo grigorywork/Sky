@@ -223,6 +223,7 @@ internal class SkyViewModel(
             }
         }) {
             pages = withContext(Dispatchers.IO) {
+                draftLibrary.discardAbandoned()
                 interrupted = exportRecovery.pending()
                 store.load()
             }
@@ -249,12 +250,17 @@ internal class SkyViewModel(
         task("Черновик не открылся") {
             val opened = withContext(Dispatchers.IO) {
                 val id = requested ?: draftLibrary.create()
-                val target = draftLibrary.open(id)
-                val entries = target.load()
-                val page = draftLibrary.position(id)?.takeIf { saved -> entries.any { it.id == saved } }
-                    ?: entries.firstOrNull()?.id
-                draftLibrary.activate(id, page, entries.size)
-                OpenDraft(id, target, entries, page)
+                try {
+                    val target = draftLibrary.open(id)
+                    val entries = target.load()
+                    val page = draftLibrary.position(id)?.takeIf { saved -> entries.any { it.id == saved } }
+                        ?: entries.firstOrNull()?.id
+                    draftLibrary.activate(id, page, entries.size)
+                    OpenDraft(id, target, entries, page)
+                } catch (error: Exception) {
+                    if (requested == null) draftLibrary.discardUnwritten(id)
+                    throw error
+                }
             }
             showDraft(opened)
         }
@@ -383,18 +389,18 @@ internal class SkyViewModel(
         task("Файл не открылся") {
             val opened = withContext(Dispatchers.IO) {
                 val id = if (newDocument) draftLibrary.create() else sourceDraft
-                val destination = if (newDocument) draftLibrary.open(id) else store
-                val imported = try {
-                    destination.import(application.contentResolver, request.uris)
+                try {
+                    val destination = if (newDocument) draftLibrary.open(id) else store
+                    val imported = destination.import(application.contentResolver, request.uris)
+                    val result = if (add) existing.withPagesAfter(request.after, imported) else imported
+                    val selected = imported.first().id
+                    destination.save(result, imported)
+                    if (newDocument) draftLibrary.activate(id, selected, result.size)
+                    OpenDraft(id, destination, result, selected)
                 } catch (error: Exception) {
                     if (newDocument) draftLibrary.discardUnwritten(id)
                     throw error
                 }
-                val result = if (add) existing.withPagesAfter(request.after, imported) else imported
-                val selected = imported.first().id
-                destination.save(result, imported)
-                if (newDocument) draftLibrary.activate(id, selected, result.size)
-                OpenDraft(id, destination, result, selected)
             }
             showDraft(opened)
         }
