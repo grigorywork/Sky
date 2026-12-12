@@ -80,7 +80,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -181,12 +180,9 @@ internal fun CaptureScreen(
             LaunchedEffect(review.page.id, result) {
                 if (result == null) return@LaunchedEffect
                 if (bitmap != null) {
-                    launch { reveal.animateTo(1f, tween(120)) }
-                    launch {
-                        delay(1850)
-                        reveal.animateTo(0f, tween(150))
-                    }
-                    delay(2000)
+                    reveal.animateTo(1f, tween(120))
+                    delay(1_750)
+                    reveal.animateTo(0f, tween(150))
                 }
                 model.finishCaptureReview(review.page.id)
             }
@@ -265,6 +261,14 @@ internal fun CaptureScreen(
                         color = Color.White,
                         textAlign = TextAlign.Center,
                     )
+                    if (!ready && chosen?.primary == false) {
+                        available.firstOrNull(Lens::primary)?.let { primary ->
+                            FilledTonalButton(
+                                onClick = { model.preferences.chooseLens(primary.id) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("На основную") }
+                        }
+                    }
                 }
                 lenses != null && available.isEmpty() -> Text("Камера недоступна", color = Color.White)
             }

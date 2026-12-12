@@ -9,13 +9,23 @@ import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
@@ -56,16 +66,39 @@ internal fun List<Lens>.preferredLens(id: String?): Lens? =
 @Composable
 internal fun availableCameraLenses(allowed: Boolean): State<List<Lens>?> {
     val context = LocalContext.current
-    return produceState(null, context, allowed) {
-        value = if (allowed) withContext(Dispatchers.IO) {
-            runCatching { CameraCatalog.read(context) }.getOrDefault(emptyList())
-        } else null
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(null, context, allowed, lifecycle) {
+        if (!allowed) {
+            value = null
+            return@produceState
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (!value.isNullOrEmpty()) return@repeatOnLifecycle
+            val manager = context.getSystemService(CameraManager::class.java)
+            manager.availabilityChanges().first {
+                val lenses = withContext(Dispatchers.IO) {
+                    runCatching { CameraCatalog.read(manager) }.getOrDefault(emptyList())
+                }
+                value = lenses
+                lenses.isNotEmpty()
+            }
+        }
     }
 }
 
+private fun CameraManager.availabilityChanges() = callbackFlow {
+    val callback = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(cameraId: String) {
+            trySend(Unit)
+        }
+    }
+    registerAvailabilityCallback(callback, Handler(Looper.getMainLooper()))
+    trySend(Unit)
+    awaitClose { unregisterAvailabilityCallback(callback) }
+}.conflate().flowOn(Dispatchers.IO)
+
 internal object CameraCatalog {
-    fun read(context: Context): List<Lens> {
-        val manager = context.getSystemService(CameraManager::class.java)
+    fun read(manager: CameraManager): List<Lens> {
         val topLevel = manager.cameraIdList.toList()
         val logical = topLevel.mapNotNull { id -> read(manager, id, null) }
         val main = logical.firstOrNull() ?: return emptyList()
