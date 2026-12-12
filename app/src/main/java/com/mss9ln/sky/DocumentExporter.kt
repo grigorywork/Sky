@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFCloneUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -128,7 +129,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                         checkpoint()
                         val source = store.source(page)
                         val native = page.preservesPdf
-                        val layer = if (options.searchable && (!native || !original.hasText(source, page))) {
+                        val layer = if (options.searchable && (!native || !original.hasText(source, page, checkpoint))) {
                             textLayer ?: ocr.open(output, checkpoint).also { textLayer = it }
                         } else null
                         if (native) {
@@ -180,11 +181,15 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             return if (rotation % 180 == 0) PaperBounds(width, height) else PaperBounds(height, width)
         }
 
-        fun hasText(file: File, edit: Page): Boolean {
+        fun hasText(file: File, edit: Page, checkpoint: () -> Unit): Boolean {
             val indexes = searchablePages.getOrPut(file) {
                 readPage(file, edit)
                 val found = mutableSetOf<Int>()
                 val stripper = object : PDFTextStripper() {
+                    override fun startPage(page: PDPage) {
+                        checkpoint()
+                    }
+
                     override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
                         if (text.isNotBlank()) found.add(currentPageNo - 1)
                     }
@@ -214,8 +219,12 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 setContents(page.contentStreams.asSequence().toList())
             }
             val imported = output.importPage(content)
+            val copy = requireNotNull(cloner)
             page.resources?.let { resources ->
-                imported.resources = PDResources(requireNotNull(cloner).cloneForNewDocument(resources) as COSDictionary)
+                imported.resources = PDResources(copy.cloneForNewDocument(resources) as COSDictionary)
+            }
+            page.cosObject.getDictionaryObject(COSName.GROUP)?.let { group ->
+                imported.cosObject.setItem(COSName.GROUP, copy.cloneForNewDocument(group))
             }
             val fit = bounds?.fit(crop.width, crop.height)
             if (fit != null) {
