@@ -236,7 +236,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             val merged = withContext(Dispatchers.IO) {
                 val imported = store.import(application.contentResolver, request.uris)
                 val result = if (add) existing + imported else imported
-                store.save(result)
+                store.save(result, imported)
                 result to imported.first().id
             }
             pages = merged.first
@@ -281,7 +281,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
                 } else {
                     existing + captured
                 }
-                store.save(result)
+                store.save(result, captured)
                 result to captured.first()
             }
             pages = next
@@ -422,7 +422,7 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     }
 
     fun clearCache() {
-        if (!canEdit()) return
+        if (busy || pendingExport != null || preparedShare != null || cloud.panel != null) return
         task("Не удалось очистить кэш") {
             val removed = withContext(Dispatchers.IO) { exporter.clearCache() }
             message = if (removed) "Кэш очищен" else "Кэш пуст"

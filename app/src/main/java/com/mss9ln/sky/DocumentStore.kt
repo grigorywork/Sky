@@ -2,34 +2,30 @@ package com.mss9ln.sky
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.util.AtomicFile
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 
 internal class DocumentStore(directory: File) {
     private val sources = File(directory, "sources").apply { mkdirs() }
-    private val index = AtomicFile(File(directory, "pages.json"))
+    private val index = DraftIndex(directory, sources)
 
     fun source(page: Page): File = File(sources, page.source)
 
-    fun load(): List<Page> {
-        val bytes = try {
-            index.readFully()
-        } catch (_: FileNotFoundException) {
-            return emptyList()
-        }
+    fun load(): List<Page> = index.load(::decode)
+
+    private fun decode(bytes: ByteArray): List<Page> {
         val entries = JSONArray(bytes.toString(Charsets.UTF_8))
         return List(entries.length()) { position ->
             val entry = entries.getJSONObject(position)
             val sourceName = entry.getString("source")
-            require(UUID.fromString(sourceName).toString() == sourceName)
+            require(isOriginalName(sourceName))
             Page(
                 source = sourceName,
                 pdfIndex = if (entry.isNull("pdf")) null else entry.getInt("pdf"),
@@ -71,7 +67,21 @@ internal class DocumentStore(directory: File) {
         }
     }
 
-    fun save(pages: List<Page>) {
+    fun save(pages: List<Page>, added: List<Page> = emptyList()) {
+        val durable = try {
+            index.save(encode(pages))
+        } catch (error: Exception) {
+            added.distinctBy(Page::source).forEach { source(it).delete() }
+            throw error
+        }
+        if (durable) {
+            val retain = pages.mapTo(mutableSetOf(), Page::source)
+            sources.listFiles()?.filter { it.isFile && isOriginalName(it.name) && it.name !in retain }
+                ?.forEach(File::delete)
+        }
+    }
+
+    private fun encode(pages: List<Page>): ByteArray {
         val entries = JSONArray()
         pages.forEach { page ->
             entries.put(JSONObject().apply {
@@ -113,22 +123,14 @@ internal class DocumentStore(directory: File) {
                 }
             })
         }
-        val output = index.startWrite()
-        try {
-            output.write(entries.toString().toByteArray(Charsets.UTF_8))
-            index.finishWrite(output)
-        } catch (error: Exception) {
-            index.failWrite(output)
-            throw error
-        }
-        val retain = pages.mapTo(mutableSetOf(), Page::source)
-        sources.listFiles()?.filter { it.name !in retain }?.forEach(File::delete)
+        return entries.toString().toByteArray(Charsets.UTF_8)
     }
 
     fun capture(file: File, book: Boolean): List<Page> {
         val original = newSource()
         try {
-            file.copyTo(original)
+            file.inputStream().use { copyOriginal(it, original) }
+            index.syncSources()
             return capturedPages(original.name, book)
         } catch (error: Exception) {
             original.delete()
@@ -146,7 +148,7 @@ internal class DocumentStore(directory: File) {
                 val original = newSource()
                 originals.add(original)
                 val input = resolver.openInputStream(uri) ?: throw ImportError("Файл недоступен")
-                input.use { stream -> original.outputStream().use { stream.copyTo(it) } }
+                input.use { copyOriginal(it, original) }
                 val pdf = resolver.getType(uri) == "application/pdf" || hasPdfHeader(original)
                 if (pdf) {
                     if (uris.size != 1) throw ImportError("Выберите один PDF или фотографии")
@@ -155,7 +157,7 @@ internal class DocumentStore(directory: File) {
                     if (!PageImages.isImage(original)) throw ImportError("Фото не открывается")
                     listOf(Page(original.name))
                 }
-            }
+            }.also { index.syncSources() }
         } catch (error: Exception) {
             originals.forEach(File::delete)
             throw error
@@ -163,6 +165,16 @@ internal class DocumentStore(directory: File) {
     }
 
     private fun newSource() = File(sources, UUID.randomUUID().toString())
+
+    private fun copyOriginal(input: InputStream, file: File) {
+        file.outputStream().use { output ->
+            input.copyTo(output)
+            output.fd.sync()
+        }
+    }
+
+    private fun isOriginalName(name: String): Boolean =
+        runCatching { UUID.fromString(name).toString() == name }.getOrDefault(false)
 
     private fun JSONArray.toCrop() = Crop(
         getDouble(0).toFloat(), getDouble(1).toFloat(), getDouble(2).toFloat(), getDouble(3).toFloat(),
