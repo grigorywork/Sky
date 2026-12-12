@@ -463,7 +463,6 @@ internal class SkyViewModel(
         if (review.returnToEditor) show(SkyScreen.EDITOR)
     }
 
-    fun rotate() = edit { it.rotate() }
     fun filter(filter: PageFilter) = edit { it.copy(filter = filter) }
     fun crop(crop: Crop, perspective: PageQuad?) = edit { it.copy(crop = crop, perspective = perspective) }
     fun paperSize(size: PaperSize?) = edit { it.copy(paperSize = size) }
@@ -546,10 +545,6 @@ internal class SkyViewModel(
             undoMessage = if (ids.size == 1) "Страница удалена" else "Страницы удалены",
             keepSources = removedSources,
         )
-    }
-
-    fun remove() {
-        selection?.let { removePages(setOf(it)) }
     }
 
     fun move(id: String, by: Int) {

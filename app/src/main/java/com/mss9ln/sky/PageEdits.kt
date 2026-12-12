@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,70 +153,57 @@ internal fun PageNavigator(
     active: Int,
     onDismiss: () -> Unit,
     onGo: (String) -> Unit,
-    onRotate: (Set<String>) -> Unit,
-    onRemove: (Set<String>) -> Unit,
 ) {
-    var number by remember { mutableStateOf((active + 1).toString()) }
-    var selecting by remember { mutableStateOf(false) }
-    var chosen by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var confirmRemove by remember { mutableStateOf(false) }
+    var number by rememberSaveable { mutableStateOf((active + 1).toString()) }
     val target = number.toIntOrNull()?.let { pages.getOrNull(it - 1)?.id }
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text("Удалить страницы?") },
-            text = { Text("Выбрано ${chosen.size}") },
-            confirmButton = { TextButton(onClick = { onRemove(chosen) }) { Text("Удалить") } },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Отмена") } },
-        )
-        return
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Страницы") },
+        title = { Text("К странице") },
         text = {
-            if (selecting) {
-                LazyColumn(Modifier.heightIn(max = 265.dp)) {
-                    itemsIndexed(pages, key = { _, page -> page.id }) { index, page ->
-                        val checked = page.id in chosen
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Checkbox) {
-                                chosen = if (checked) chosen - page.id else chosen + page.id
-                            },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Checkbox(checked, onCheckedChange = null)
-                            Text("Страница ${index + 1}")
-                        }
-                    }
-                }
-            } else {
-                Column {
-                    OutlinedTextField(
-                        value = number,
-                        onValueChange = { if (it.all(Char::isDigit)) number = it },
-                        label = { Text("Номер страницы") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                    )
-                    TextButton(onClick = { selecting = true }) { Text("Выбрать несколько") }
-                }
-            }
+            OutlinedTextField(
+                value = number,
+                onValueChange = { if (it.all(Char::isDigit)) number = it },
+                label = { Text("Номер страницы") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+            )
         },
         confirmButton = {
-            if (selecting) {
-                TextButton(onClick = { onRotate(chosen) }, enabled = chosen.isNotEmpty()) { Text("Повернуть") }
-            } else {
-                TextButton(onClick = { target?.let(onGo) }, enabled = target != null) { Text("Перейти") }
+            TextButton(onClick = { target?.let(onGo) }, enabled = target != null) { Text("Перейти") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+@Composable
+internal fun PageSelectionDialog(
+    pages: List<Page>,
+    current: String,
+    onDismiss: () -> Unit,
+    onDone: (ArrayList<String>) -> Unit,
+) {
+    var chosen by rememberSaveable { mutableStateOf(arrayListOf(current)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Выбрать страницы") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 265.dp)) {
+                itemsIndexed(pages, key = { _, page -> page.id }) { index, page ->
+                    val checked = page.id in chosen
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) { select ->
+                            chosen = ArrayList(if (select) chosen + page.id else chosen - page.id)
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Checkbox(checked, onCheckedChange = null)
+                        Text("Страница ${index + 1}")
+                    }
+                }
             }
         },
-        dismissButton = {
-            if (selecting) {
-                TextButton(onClick = { confirmRemove = true }, enabled = chosen.isNotEmpty()) { Text("Удалить") }
-            } else {
-                TextButton(onClick = onDismiss) { Text("Отмена") }
-            }
-        },
+        confirmButton = { TextButton(onClick = { onDone(chosen) }, enabled = chosen.size > 1) { Text("Готово") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }

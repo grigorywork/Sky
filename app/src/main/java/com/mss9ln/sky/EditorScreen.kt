@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -153,8 +154,12 @@ internal fun EditorScreen(
         val condensed = maxWidth < 320.dp || fontScale > 1.35f
         val compact = maxHeight < 460.dp || (condensed && maxHeight < 600.dp) ||
             (model.editingToolsOpen && maxHeight < 560.dp)
-        val actionSpacing = if (maxWidth < 288.dp) 0.dp else 6.dp
         val multiplePages = model.pages.size > 1
+        val actionSpacing = when {
+            maxWidth < 288.dp -> 0.dp
+            multiplePages && maxWidth < 334.dp -> 3.dp
+            else -> 6.dp
+        }
         val filterColumns = when {
             maxWidth < 236.dp && fontScale > 1.6f -> 1
             condensed -> 2
@@ -335,14 +340,6 @@ internal fun EditorScreen(
                 navigatorOpen = false
                 model.select(id)
             },
-            onRotate = { ids ->
-                navigatorOpen = false
-                model.rotatePages(ids)
-            },
-            onRemove = { ids ->
-                navigatorOpen = false
-                model.removePages(ids)
-            },
         )
     }
 
@@ -388,10 +385,18 @@ private fun EditorTools(
     onTones: () -> Unit,
 ) {
     val expanded = model.editingToolsOpen
+    var picker by rememberSaveable(model.activeDraft) { mutableStateOf(false) }
+    var chosen by rememberSaveable(model.activeDraft) { mutableStateOf(arrayListOf<String>()) }
+    var confirmRemove by rememberSaveable(model.activeDraft) { mutableStateOf(false) }
+    val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
+    val editingGroup = group.size > 1
     val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Editing tools arrow")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FilledTonalButton(
-            onClick = model::toggleEditingTools,
+            onClick = {
+                if (expanded) chosen = arrayListOf()
+                model.toggleEditingTools()
+            },
             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
@@ -406,26 +411,46 @@ private fun EditorTools(
             exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Filters(
-                    current = page.filter,
-                    enabled = enabled,
-                    columns = filterColumns,
-                    canApplyToAll = model.pages.any { it.filter != page.filter || it.tones != page.tones },
-                    onApplyToAll = if (model.pages.size > 1) model::applyAppearanceToAll else null,
-                    onFilter = model::filter,
-                )
+                if (editingGroup) {
+                    Text("Выбрано ${group.size}", Modifier.align(Alignment.CenterHorizontally))
+                } else {
+                    Filters(
+                        current = page.filter,
+                        enabled = enabled,
+                        columns = filterColumns,
+                        canApplyToAll = model.pages.any { it.filter != page.filter || it.tones != page.tones },
+                        onApplyToAll = if (model.pages.size > 1) model::applyAppearanceToAll else null,
+                        onFilter = model::filter,
+                    )
+                }
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(actionSpacing, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, onClick = model::rotate)
-                    SkyAction(painterResource(R.drawable.ic_crop), "Обрезать", enabled) { model.show(SkyScreen.CROP) }
-                    SkyAction(painterResource(R.drawable.ic_page_adjust), "Яркость и контраст", enabled, onClick = onTones)
-                    SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, onClick = model::showReplacement)
-                    SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, destructive = true, onClick = model::remove)
+                    SkyAction(Icons.Filled.Refresh, "Повернуть", enabled) {
+                        model.rotatePages(if (editingGroup) group else setOf(page.id))
+                    }
+                    if (!editingGroup) {
+                        SkyAction(painterResource(R.drawable.ic_crop), "Обрезать", enabled) { model.show(SkyScreen.CROP) }
+                        SkyAction(painterResource(R.drawable.ic_page_adjust), "Яркость и контраст", enabled, onClick = onTones)
+                        SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, onClick = model::showReplacement)
+                    }
+                    SkyAction(
+                        Icons.Filled.Delete, if (editingGroup) "Удалить страницы" else "Удалить страницу",
+                        enabled, destructive = true,
+                    ) {
+                        if (editingGroup) confirmRemove = true else model.removePages(setOf(page.id))
+                    }
+                    if (model.pages.size > 1) {
+                        if (editingGroup) {
+                            SkyAction(Icons.Filled.Close, "Снять выбор", enabled) { chosen = arrayListOf() }
+                        } else {
+                            SkyAction(painterResource(R.drawable.ic_page_selection), "Выбрать страницы", enabled) { picker = true }
+                        }
+                    }
                 }
-                FlowRow(
+                if (!editingGroup) FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
@@ -461,6 +486,28 @@ private fun EditorTools(
                 }
             }
         }
+    }
+
+    if (picker && model.pages.size > 1) {
+        PageSelectionDialog(model.pages, page.id, onDismiss = { picker = false }) { selected ->
+            chosen = selected
+            picker = false
+        }
+    }
+    if (confirmRemove && editingGroup) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Удалить страницы?") },
+            text = { Text("Выбрано ${group.size}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemove = false
+                    chosen = arrayListOf()
+                    model.removePages(group)
+                }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Отмена") } },
+        )
     }
 }
 
