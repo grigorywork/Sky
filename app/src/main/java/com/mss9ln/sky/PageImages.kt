@@ -17,6 +17,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal object PageImages {
+    private const val MAX_DECODE_PIXELS = 8_000_000L
+
     fun isImage(file: File): Boolean {
         val bounds = bounds(file)
         return bounds.outWidth > 0 && bounds.outHeight > 0 && ImageContainer.complete(file, bounds.outMimeType)
@@ -249,7 +251,12 @@ internal object PageImages {
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
         val longest = max(options.outWidth, options.outHeight)
-        while (longest / options.inSampleSize >= 2L * edge) options.inSampleSize *= 2
+        val pixels = options.outWidth.toLong() * options.outHeight
+        while (longest / options.inSampleSize >= 2L * edge ||
+            pixels / options.inSampleSize / options.inSampleSize > MAX_DECODE_PIXELS
+        ) {
+            options.inSampleSize *= 2
+        }
         val sampledLongest = ((longest.toLong() + options.inSampleSize - 1) / options.inSampleSize).toInt()
         if (sampledLongest > edge) {
             // Request the final raster size in the decoder instead of decoding an oversized bitmap first.
