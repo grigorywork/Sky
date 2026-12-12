@@ -38,12 +38,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -134,7 +136,6 @@ internal fun EditorScreen(
     onPdf: () -> Unit,
     onImages: (ExportFormat, Boolean) -> Unit,
     onShare: (String) -> Unit,
-    onCloud: (CloudService) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
@@ -171,9 +172,11 @@ internal fun EditorScreen(
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
                 if (model.pages.size > 1) {
                     val position = model.pages.indexOfFirst { it.id == model.selection } + 1
-                    TextButton(onClick = { navigatorOpen = true }, enabled = enabled, modifier = Modifier.weight(1f, fill = false)) {
-                        Text("$position / ${model.pages.size}", style = MaterialTheme.typography.titleMedium)
-                    }
+                    Text(
+                        "$position / ${model.pages.size}", Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 } else {
                     Text(
                         "Страницы", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
@@ -262,16 +265,24 @@ internal fun EditorScreen(
                     Box {
                         SkyAction(Icons.Filled.MoreVert, "Ещё", enabled) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            fun item(action: () -> Unit) {
-                                menu = false
-                                action()
-                            }
-                            CloudService.entries.forEach { service ->
-                                DropdownMenuItem(text = { Text(service.title) }, onClick = { item { onCloud(service) } })
-                            }
                             DropdownMenuItem(
-                                text = { Text("Поделиться") }, onClick = { item { shareName = model.preferences.nextFileStem() } },
+                                text = { Text("Поделиться PDF") },
+                                leadingIcon = { Icon(Icons.Filled.Share, null) },
+                                onClick = {
+                                    menu = false
+                                    shareName = model.preferences.nextFileStem()
+                                },
                             )
+                            if (multiplePages) {
+                                DropdownMenuItem(
+                                    text = { Text("К странице") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                                    onClick = {
+                                        menu = false
+                                        navigatorOpen = true
+                                    },
+                                )
+                            }
                         }
                     }
                 }

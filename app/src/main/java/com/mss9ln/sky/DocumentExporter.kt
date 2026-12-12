@@ -127,14 +127,24 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
     }
 
-    fun share(pages: List<Page>, options: ExportOptions, name: String): File =
-        preparePdf(pages, options, SHARED, requireNotNull(pdfFileName(name)))
-
-    fun upload(pages: List<Page>, options: ExportOptions, checkpoint: () -> Unit): File =
-        preparePdf(pages, options, CLOUD, checkpoint = checkpoint)
+    fun share(pages: List<Page>, options: ExportOptions, name: String): File {
+        val filename = requireNotNull(pdfFileName(name))
+        val shared = File(cacheDir, SHARED).apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::deleteRecursively)
+        val session = Files.createTempDirectory(shared.toPath(), "send-").toFile()
+        val output = File(session, filename)
+        try {
+            writePdf(pages, options, output)
+            return output
+        } catch (error: Exception) {
+            session.deleteRecursively()
+            throw error
+        }
+    }
 
     fun clearCache(): Boolean {
-        val exports = listOf(SHARED, CLOUD, PdfPreviews.DIRECTORY)
+        val exports = listOf(SHARED, LEGACY_CLOUD_CACHE, PdfPreviews.DIRECTORY)
             .flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
         val staging = cacheDir.listFiles().orEmpty().filter {
             it.name.startsWith(EXPORT_TEMP) || it.name.startsWith("sky-capture-") ||
@@ -149,28 +159,6 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
         if (failed) throw IOException("Временные файлы не удалены")
         return removed
-    }
-
-    private fun preparePdf(
-        pages: List<Page>,
-        options: ExportOptions,
-        directory: String,
-        name: String? = null,
-        checkpoint: () -> Unit = {},
-    ): File {
-        checkpoint()
-        val shared = File(cacheDir, directory).apply { mkdirs() }
-        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-        shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::deleteRecursively)
-        val session = name?.let { Files.createTempDirectory(shared.toPath(), "send-").toFile() }
-        val output = if (session == null) File.createTempFile("Sky-", ".pdf", shared) else File(session, requireNotNull(name))
-        try {
-            writePdf(pages, options, output, checkpoint)
-            return output
-        } catch (error: Exception) {
-            if (session != null) session.deleteRecursively() else output.delete()
-            throw error
-        }
     }
 
     private fun writePdf(pages: List<Page>, options: ExportOptions, file: File, checkpoint: () -> Unit = {}) {
@@ -445,7 +433,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
 
     private companion object {
         const val SHARED = "shared"
-        const val CLOUD = "cloud"
+        const val LEGACY_CLOUD_CACHE = "cloud"
         const val EXPORT_TEMP = "sky-export-"
     }
 }

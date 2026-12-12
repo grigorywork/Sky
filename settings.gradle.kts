@@ -19,7 +19,6 @@ dependencyResolutionManagement {
                 includeGroupByRegex("androidx(\\..*)?")
                 includeGroupByRegex("com\\.android(\\..*)?")
                 includeGroupByRegex("com\\.google\\.testing(\\..*)?")
-                includeGroup("com.google.android.gms")
             }
         }
         mavenCentral()

@@ -144,7 +144,6 @@ internal class SkyViewModel(
     private val exporter = DocumentExporter(store, application.cacheDir, ocr)
     private val exportRecovery = ExportRecovery(application)
     val preferences = SkyPreferences(application)
-    val cloud = CloudUpload(viewModelScope)
 
     private var importQueue by mutableStateOf(ImportRequest.restoreQueue(savedState[IMPORT_REQUEST]))
     val pendingImport get() = importQueue.firstOrNull()
@@ -504,16 +503,8 @@ internal class SkyViewModel(
         }
     }
 
-    fun openCloud(service: CloudService) {
-        if (!canEdit() || pages.isEmpty()) return
-        val selected = pages
-        val options = preferences.exportOptions
-        val name = preferences.nextFileStem().takeUnless { preferences.fileNameTemplate == PdfNameTemplate.SKY }
-        cloud.open(service, name) { checkpoint -> exporter.upload(selected, options, checkpoint) }
-    }
-
     fun clearCache() {
-        if (busy || pendingExport != null || preparedShare != null || cloud.panel != null) return
+        if (busy || pendingExport != null || preparedShare != null) return
         task("Не удалось очистить кэш") {
             val removed = withContext(Dispatchers.IO) { exporter.clearCache() }
             message = if (removed) "Кэш очищен" else "Кэш пуст"
@@ -547,17 +538,12 @@ internal class SkyViewModel(
         message = text
     }
 
-    override fun onCleared() {
-        cloud.close()
-        super.onCleared()
-    }
-
     private fun canEdit(): Boolean {
         if (failedLoad) {
             message = "Черновик не открылся"
             return false
         }
-        return !busy && pendingExport == null && preparedShare == null && cloud.panel == null
+        return !busy && pendingExport == null && preparedShare == null
     }
 
     private fun task(

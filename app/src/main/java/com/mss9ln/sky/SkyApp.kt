@@ -242,10 +242,8 @@ internal fun SkyApp(model: SkyViewModel) {
             }
         }
 
-        model.cloud.panel?.let { panel -> key(panel.id) { CloudDialogs(model.cloud, panel) } }
-
         val pendingImport = model.pendingImport
-        if (pendingImport != null && !model.busy && model.pendingExport == null && model.cloud.panel == null) {
+        if (pendingImport != null && !model.busy && model.pendingExport == null) {
             if (pendingImport.append || model.pages.isEmpty()) {
                 LaunchedEffect(pendingImport) { model.import(add = pendingImport.append) }
             } else {
@@ -289,7 +287,6 @@ private fun SkyDestination(
             onPdf = onPdf,
             onImages = onImages,
             onShare = model::share,
-            onCloud = model::openCloud,
         )
         SkyScreen.CROP -> model.current?.let { page ->
             CropScreen(
