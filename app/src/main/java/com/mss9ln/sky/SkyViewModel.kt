@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-internal enum class SkyScreen { CAMERA, EDITOR, CROP, SETTINGS }
+internal enum class SkyScreen { CAMERA, EDITOR, CROP, CLEANUP, SETTINGS }
 internal enum class Appearance(val title: String) {
     SYSTEM("Системная"), LIGHT("Светлая"), DARK("Тёмная"), SKY_BLUE("Голубая"),
 }
@@ -265,6 +265,39 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     fun filter(filter: PageFilter) = edit { it.copy(filter = filter) }
     fun crop(crop: Crop, perspective: PageQuad?) = edit { it.copy(crop = crop, perspective = perspective) }
     fun paperSize(size: PaperSize?) = edit { it.copy(paperSize = size) }
+    fun tones(tones: ToneAdjustments) = edit { it.copy(tones = tones) }
+    fun clean(spots: List<PageSpot>) = edit { it.copy(spots = spots) }
+
+    fun applyFilterToAll() {
+        val selected = current ?: return
+        update(pages.map { it.copy(filter = selected.filter) }, selected.id)
+    }
+
+    fun toggleBookCurve() {
+        val selected = current ?: return
+        if (selected.region == Crop.Full || !canEdit()) return
+        if (selected.bookCurve != null) {
+            edit { it.copy(bookCurve = null) }
+            return
+        }
+        val before = pages
+        task("Не удалось выпрямить страницу") {
+            val after = withContext(Dispatchers.IO) {
+                val curve = PageImages.bookCurve(store.source(selected), selected) ?: return@withContext null
+                before.map { if (it.id == selected.id) it.copy(bookCurve = curve) else it }.also(store::save)
+            }
+            if (after != null) pages = after else message = "Изгиб не найден"
+        }
+    }
+
+    fun rotatePages(ids: Set<String>) = update(pages.map { if (it.id in ids) it.rotate() else it }, selection)
+
+    fun removePages(ids: Set<String>) {
+        val oldIndex = pages.indexOfFirst { it.id == selection }
+        val remaining = pages.filterNot { it.id in ids }
+        val retained = selection?.takeIf { id -> remaining.any { it.id == id } }
+        update(remaining, retained ?: remaining.getOrNull(oldIndex.coerceIn(0, maxOf(0, remaining.lastIndex)))?.id)
+    }
 
     fun remove() {
         val index = pages.indexOfFirst { it.id == selection }

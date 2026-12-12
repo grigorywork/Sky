@@ -32,16 +32,18 @@ internal object PageImages {
         var bitmap = page.pdfIndex?.let { renderPdf(file, it, edge) } ?: readPhoto(file, edge)
         try {
             bitmap = bitmap.cropTo(page.region)
+            page.bookCurve?.let { bitmap = bitmap.flattenBook(it) }
             if (page.turns != 0) {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
             page.perspective?.let { bitmap = bitmap.warp(it) }
+            if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots)
             bitmap = bitmap.cropTo(page.crop)
-            if (applyFilter && page.filter == PageFilter.MONO) {
-                bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground))
-            } else if (applyFilter) {
-                val matrix = filterMatrix(bitmap, page.filter)
+            if (applyFilter) {
+                val grayscale = page.filter == PageFilter.MONO
+                if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground))
+                val matrix = filterMatrix(bitmap, if (grayscale) PageFilter.ORIGINAL else page.filter, page.tones)
                 if (matrix != null || (whiteBackground && bitmap.hasAlpha())) {
                     val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
                     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
@@ -62,12 +64,62 @@ internal object PageImages {
     }
 
     fun edges(file: File, page: Page): PageQuad? {
-        val preview = render(file, page.copy(crop = Crop.Full, perspective = null), 224)
+        val preview = render(file, page.copy(crop = Crop.Full, perspective = null, spots = emptyList()), 224)
         return try {
             DocumentEdges.find(sampleLight(preview, preview.width, preview.height), preview.width, preview.height)
         } finally {
             preview.recycle()
         }
+    }
+
+    fun bookCurve(file: File, page: Page): BookCurve? {
+        val preview = render(
+            file, page.copy(turns = 0, crop = Crop.Full, perspective = null, spots = emptyList(), bookCurve = null), 240,
+        )
+        return try {
+            BookCurvature.measure(frameLight(preview), preview.width, preview.height, page.region.left == 0f)
+        } finally {
+            preview.recycle()
+        }
+    }
+
+    private fun Bitmap.flattenBook(curve: BookCurve): Bitmap {
+        val columns = 16
+        val rows = 16
+        val mesh = FloatArray((columns + 1) * (rows + 1) * 2)
+        var index = 0
+        for (row in 0..rows) {
+            val y = row.toFloat() / rows
+            val taper = minOf(y * 6f, (1f - y) * 6f, 1f)
+            for (column in 0..columns) {
+                val x = column.toFloat() / columns
+                mesh[index++] = x * width
+                mesh[index++] = (y - curve.at(x) * taper) * height
+            }
+        }
+        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(result).drawBitmapMesh(this, columns, rows, mesh, 0, null, 0, Paint(Paint.FILTER_BITMAP_FLAG))
+        } catch (error: Exception) {
+            result.recycle()
+            throw error
+        }
+        return replaceWith(result)
+    }
+
+    private fun Bitmap.clean(spots: List<PageSpot>): Bitmap {
+        val result = if (isMutable) this else copy(Bitmap.Config.ARGB_8888, true)
+            ?: throw IOException("Страница не открылась")
+        val canvas = Canvas(result)
+        val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (spot in spots) {
+            brush.color = spot.color
+            canvas.drawOval(
+                (spot.x - spot.rx) * width, (spot.y - spot.ry) * height,
+                (spot.x + spot.rx) * width, (spot.y + spot.ry) * height, brush,
+            )
+        }
+        return replaceWith(result)
     }
 
     fun frameLight(bitmap: Bitmap): IntArray = sampleLight(bitmap, bitmap.width, bitmap.height)
@@ -105,11 +157,13 @@ internal object PageImages {
         return replaceWith(Bitmap.createBitmap(this, x, y, right - x, bottom - y))
     }
 
-    fun filterMatrix(bitmap: Bitmap, filter: PageFilter): FloatArray? {
-        if (filter != PageFilter.AUTO) return filter.colorMatrix()
-        val width = minOf(bitmap.width, 24)
-        val height = minOf(bitmap.height, 24)
-        return filter.colorMatrix(automaticColorGain(sampleLight(bitmap, width, height)))
+    fun filterMatrix(bitmap: Bitmap, filter: PageFilter, tones: ToneAdjustments): FloatArray? {
+        val base = if (filter != PageFilter.AUTO) filter.colorMatrix() else {
+            val width = minOf(bitmap.width, 24)
+            val height = minOf(bitmap.height, 24)
+            filter.colorMatrix(automaticColorGain(sampleLight(bitmap, width, height)))
+        }
+        return tones.applyTo(base)
     }
 
     fun monochrome(bitmap: Bitmap, whiteBackground: Boolean, checkpoint: () -> Unit = {}): Bitmap {
@@ -119,6 +173,7 @@ internal object PageImages {
         val sampleHeight = minOf(height, 48)
         val lighting = PaperLighting.estimate(sampleLight(bitmap, sampleWidth, sampleHeight), sampleWidth, sampleHeight)
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        if (whiteBackground) output.setHasAlpha(false)
         val row = IntArray(width)
         try {
             for (y in 0 until height) {

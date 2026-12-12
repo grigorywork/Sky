@@ -43,6 +43,20 @@ internal class DocumentStore(directory: File) {
                     fun corner(i: Int) = PageCorner(points.getDouble(i).toFloat(), points.getDouble(i + 1).toFloat())
                     PageQuad(corner(0), corner(2), corner(4), corner(6))
                 },
+                tones = entry.optJSONArray("tones")?.let { ToneAdjustments(it.getInt(0), it.getInt(1)) }
+                    ?: ToneAdjustments.Neutral,
+                spots = entry.optJSONArray("spots")?.let { items ->
+                    List(items.length()) { i ->
+                        val point = items.getJSONArray(i)
+                        PageSpot(
+                            point.getDouble(0).toFloat(), point.getDouble(1).toFloat(),
+                            point.getDouble(2).toFloat(), point.getDouble(3).toFloat(), point.getInt(4),
+                        )
+                    }
+                }.orEmpty(),
+                bookCurve = entry.optJSONArray("bookCurve")?.let { items ->
+                    BookCurve(List(items.length()) { i -> items.getDouble(i).toFloat() })
+                },
             )
         }
     }
@@ -67,6 +81,18 @@ internal class DocumentStore(directory: File) {
                         }
                     })
                 }
+                if (page.tones != ToneAdjustments.Neutral) {
+                    put("tones", JSONArray().put(page.tones.brightness).put(page.tones.contrast))
+                }
+                if (page.spots.isNotEmpty()) {
+                    put("spots", JSONArray().apply {
+                        page.spots.forEach { point ->
+                            put(JSONArray().put(point.x.toDouble()).put(point.y.toDouble())
+                                .put(point.rx.toDouble()).put(point.ry.toDouble()).put(point.color))
+                        }
+                    })
+                }
+                page.bookCurve?.let { curve -> put("bookCurve", JSONArray(curve.offsets)) }
             })
         }
         val output = index.startWrite()

@@ -52,11 +52,20 @@ internal data class Page(
     val region: Crop = Crop.Full,
     val paperSize: PaperSize? = null,
     val perspective: PageQuad? = null,
+    val tones: ToneAdjustments = ToneAdjustments.Neutral,
+    val spots: List<PageSpot> = emptyList(),
+    val bookCurve: BookCurve? = null,
 ) {
     val preservesPdf get() = pdfIndex != null && region == Crop.Full && crop == Crop.Full &&
-        perspective == null && filter == PageFilter.ORIGINAL
+        perspective == null && filter == PageFilter.ORIGINAL &&
+        tones == ToneAdjustments.Neutral && spots.isEmpty() && bookCurve == null
 
-    fun rotate() = copy(turns = (turns + 1) % 4, crop = crop.rotateClockwise(), perspective = perspective?.rotate())
+    fun rotate() = copy(
+        turns = (turns + 1) % 4,
+        crop = crop.rotateClockwise(),
+        perspective = perspective?.rotate(),
+        spots = spots.map(PageSpot::rotate),
+    )
 }
 
 internal fun capturedPages(source: String, book: Boolean): List<Page> = if (book) {

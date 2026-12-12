@@ -132,7 +132,7 @@ internal fun SkyApp(model: SkyViewModel) {
         when (model.screen) {
             SkyScreen.CAMERA -> if (lensSheet) lensSheet = false else model.backFromCamera()
             SkyScreen.EDITOR -> model.show(SkyScreen.CAMERA)
-            SkyScreen.CROP -> model.show(SkyScreen.EDITOR)
+            SkyScreen.CROP, SkyScreen.CLEANUP -> model.show(SkyScreen.EDITOR)
             SkyScreen.SETTINGS -> model.show(model.settingsBack)
         }
     }
@@ -257,6 +257,17 @@ private fun SkyDestination(
                 onClose = { model.show(SkyScreen.EDITOR) },
                 onDone = { crop, perspective ->
                     model.crop(crop, perspective)
+                    model.show(SkyScreen.EDITOR)
+                },
+            )
+        }
+        SkyScreen.CLEANUP -> model.current?.let { page ->
+            SpotEditor(
+                file = model.source(page),
+                page = page,
+                onDismiss = { model.show(SkyScreen.EDITOR) },
+                onDone = { spots ->
+                    model.clean(spots)
                     model.show(SkyScreen.EDITOR)
                 },
             )

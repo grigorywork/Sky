@@ -87,7 +87,9 @@ private val PreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 @Composable
 internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> =
-    produceState<Result<Bitmap>?>(null, file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, edge) {
+    produceState<Result<Bitmap>?>(
+        null, file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, page.spots, page.bookCurve, edge,
+    ) {
         value = null
         value = withContext(PreviewDispatcher) {
             try {
@@ -115,6 +117,9 @@ internal fun EditorScreen(
     var imagesOpen by remember { mutableStateOf(false) }
     var paperMenu by remember { mutableStateOf(false) }
     var shareName by rememberSaveable { mutableStateOf<String?>(null) }
+    var adjustMenu by remember { mutableStateOf(false) }
+    var tonesOpen by remember { mutableStateOf(false) }
+    var navigatorOpen by remember { mutableStateOf(false) }
     val page = model.current
     val enabled = !model.busy && model.pendingExport == null
 
@@ -131,7 +136,14 @@ internal fun EditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
-                Text("Страницы", style = MaterialTheme.typography.titleLarge)
+                if (model.pages.size > 1) {
+                    val position = model.pages.indexOfFirst { it.id == model.selection } + 1
+                    TextButton(onClick = { navigatorOpen = true }, enabled = enabled) {
+                        Text("$position / ${model.pages.size}", style = MaterialTheme.typography.titleMedium)
+                    }
+                } else {
+                    Text("Страницы", style = MaterialTheme.typography.titleLarge)
+                }
                 if (page == null) {
                     Spacer(Modifier.size(48.dp))
                 } else {
@@ -185,6 +197,34 @@ internal fun EditorScreen(
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                     SkyAction(Icons.Filled.Refresh, "Повернуть", enabled, model::rotate)
                     SkyAction(Icons.Filled.Edit, "Обрезать", enabled) { model.show(SkyScreen.CROP) }
+                    Box {
+                        SkyAction(painterResource(R.drawable.ic_page_adjust), "Обработка", enabled) { adjustMenu = true }
+                        DropdownMenu(expanded = adjustMenu, onDismissRequest = { adjustMenu = false }) {
+                            fun action(run: () -> Unit) {
+                                adjustMenu = false
+                                run()
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Яркость и контраст") }, onClick = { action { tonesOpen = true } },
+                            )
+                            if (model.pages.size > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("Фильтр на все страницы") },
+                                    onClick = { action(model::applyFilterToAll) },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Очистить пятна") },
+                                onClick = { action { model.show(SkyScreen.CLEANUP) } },
+                            )
+                            if (page.region != Crop.Full) {
+                                DropdownMenuItem(
+                                    text = { Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление") },
+                                    onClick = { action(model::toggleBookCurve) },
+                                )
+                            }
+                        }
+                    }
                     SkyAction(painterResource(R.drawable.ic_retake), "Переснять", enabled, model::showReplacement)
                     SkyAction(Icons.Filled.Delete, "Удалить страницу", enabled, model::remove)
                 }
@@ -228,6 +268,33 @@ internal fun EditorScreen(
             onDone = { size ->
                 paperMenu = false
                 model.paperSize(size)
+            },
+        )
+    }
+
+    if (tonesOpen && page != null) {
+        AdjustmentsDialog(model.source(page), page, onDismiss = { tonesOpen = false }) { adjustment ->
+            tonesOpen = false
+            model.tones(adjustment)
+        }
+    }
+
+    if (navigatorOpen) {
+        PageNavigator(
+            pages = model.pages,
+            active = model.pages.indexOfFirst { it.id == model.selection },
+            onDismiss = { navigatorOpen = false },
+            onGo = { id ->
+                navigatorOpen = false
+                model.select(id)
+            },
+            onRotate = { ids ->
+                navigatorOpen = false
+                model.rotatePages(ids)
+            },
+            onRemove = { ids ->
+                navigatorOpen = false
+                model.removePages(ids)
             },
         )
     }
@@ -385,7 +452,7 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
 }
 
 @Composable
-private fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
+internal fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
     val result by pageBitmap(file, page, edge)
     val bitmap = result?.getOrNull()
     val mono by key(bitmap, page.filter) {
@@ -408,8 +475,8 @@ private fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) 
         modifier.graphicsLayer { alpha = opacity }
     } else modifier
     if (bitmap != null) {
-        val color = remember(bitmap, mono, page.filter) {
-            if (mono != null) null else PageImages.filterMatrix(bitmap, page.filter)?.let {
+        val color = remember(bitmap, mono, page.filter, page.tones) {
+            PageImages.filterMatrix(bitmap, if (mono != null) PageFilter.ORIGINAL else page.filter, page.tones)?.let {
                 ColorFilter.colorMatrix(ColorMatrix(it))
             }
         }
