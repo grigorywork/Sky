@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -93,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CancellationException
@@ -668,7 +670,15 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
 }
 
 @Composable
-internal fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier) {
+internal fun PreviewImage(
+    file: File,
+    page: Page,
+    edge: Int,
+    modifier: Modifier,
+    original: Boolean = false,
+    beforeCleanup: Bitmap? = null,
+    onImageSize: ((IntSize) -> Unit)? = null,
+) {
     val result by pageBitmap(file, if (page.marks.isEmpty()) page else page.copy(marks = emptyList()), edge)
     val bitmap = result?.getOrNull()
     val mono by key(bitmap, page.filter) {
@@ -691,12 +701,13 @@ internal fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier)
         modifier.graphicsLayer { alpha = opacity }
     } else modifier
     if (bitmap != null) {
+        if (onImageSize != null) SideEffect { onImageSize(IntSize(bitmap.width, bitmap.height)) }
         val color = remember(bitmap, mono, page.filter, page.tones) {
             PageImages.filterMatrix(bitmap, if (mono != null) PageFilter.ORIGINAL else page.filter, page.tones)?.let {
                 ColorFilter.colorMatrix(ColorMatrix(it))
             }
         }
-        val contentModifier = if (page.marks.isEmpty()) previewModifier else previewModifier.drawWithContent {
+        val contentModifier = if (original || page.marks.isEmpty()) previewModifier else previewModifier.drawWithContent {
             drawContent()
             val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
             val width = bitmap.width * scale
@@ -713,9 +724,10 @@ internal fun PreviewImage(file: File, page: Page, edge: Int, modifier: Modifier)
                 }
             }
         }
+        val displayed = if (original) beforeCleanup ?: bitmap else mono ?: bitmap
         Image(
-            (mono ?: bitmap).asImageBitmap(), contentDescription = null, modifier = contentModifier,
-            contentScale = ContentScale.Fit, colorFilter = color,
+            displayed.asImageBitmap(), contentDescription = null, modifier = contentModifier,
+            contentScale = ContentScale.Fit, colorFilter = if (original) null else color,
         )
     } else if (result?.isFailure == true && edge > 160) {
         Box(modifier, contentAlignment = Alignment.Center) { Text("Страница не открылась") }

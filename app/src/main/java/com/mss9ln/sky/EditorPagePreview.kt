@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,14 +44,13 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
     var offset by remember(page.id) { mutableStateOf(Offset.Zero) }
     var original by remember(page.id) { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var imageSize by remember(file, page.id) { mutableStateOf(IntSize.Zero) }
     val gestures = rememberTransformableState { zoomChange, panChange, _ ->
         zoom = (zoom * zoomChange).coerceIn(1f, 4f)
-        val overflowX = viewport.width * (zoom - 1f) / 2f
-        val overflowY = viewport.height * (zoom - 1f) / 2f
-        offset = Offset(
-            (offset.x + panChange.x).coerceIn(-overflowX, overflowX),
-            (offset.y + panChange.y).coerceIn(-overflowY, overflowY),
-        )
+        offset = limitPan(offset + panChange, zoom, viewport, imageSize)
+    }
+    LaunchedEffect(viewport, imageSize) {
+        offset = limitPan(offset, zoom, viewport, imageSize)
     }
     Box(
         modifier.clipToBounds().onSizeChanged { viewport = it }
@@ -84,16 +84,20 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
                 }
             },
     ) {
-        val shown = if (original) {
-            page.copy(filter = PageFilter.ORIGINAL, tones = ToneAdjustments.Neutral, spots = emptyList(), marks = emptyList())
-        } else page
-        PreviewImage(file, shown, 960, Modifier.fillMaxSize().graphicsLayer {
-            scaleX = zoom
-            scaleY = zoom
-            translationX = offset.x
-            translationY = offset.y
-        })
-        if (original) {
+        val beforeCleanup = if (page.spots.isNotEmpty()) {
+            val result by pageBitmap(file, page.copy(spots = emptyList(), marks = emptyList()), 960)
+            result?.getOrNull()
+        } else null
+        val comparing = original && (page.spots.isEmpty() || beforeCleanup != null)
+        PreviewImage(
+            file, page, 960, Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                translationX = offset.x
+                translationY = offset.y
+            }, original = comparing, beforeCleanup = beforeCleanup, onImageSize = { imageSize = it },
+        )
+        if (comparing) {
             Text(
                 "До обработки",
                 Modifier.align(Alignment.TopCenter)
@@ -103,4 +107,12 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
             )
         }
     }
+}
+
+private fun limitPan(offset: Offset, zoom: Float, viewport: IntSize, image: IntSize): Offset {
+    if (image.width <= 0 || image.height <= 0) return Offset.Zero
+    val scale = zoom * minOf(viewport.width.toFloat() / image.width, viewport.height.toFloat() / image.height)
+    val overflowX = maxOf(0f, (image.width * scale - viewport.width) / 2f)
+    val overflowY = maxOf(0f, (image.height * scale - viewport.height) / 2f)
+    return Offset(offset.x.coerceIn(-overflowX, overflowX), offset.y.coerceIn(-overflowY, overflowY))
 }
