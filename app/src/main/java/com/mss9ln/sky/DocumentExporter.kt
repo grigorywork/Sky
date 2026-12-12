@@ -33,12 +33,21 @@ internal data class ExportOptions(val edge: Int, val paperSize: PaperSize, val s
 
 internal class DocumentExporter(private val store: DocumentStore, private val cacheDir: File, private val ocr: OfflineOcr) {
     fun save(resolver: ContentResolver, uri: Uri, pages: List<Page>, format: ExportFormat, options: ExportOptions) {
-        withTemporaryFile { file ->
-            if (format == ExportFormat.PDF) writePdf(pages, options, file)
-            else file.outputStream().use { writeImage(pages.single(), format, options.edge, it) }
-            val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
-            output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+        try {
+            withTemporaryFile { file ->
+                if (format == ExportFormat.PDF) writePdf(pages, options, file)
+                else file.outputStream().use { writeImage(pages.single(), format, options.edge, it) }
+                val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
+                output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+            }
+        } catch (error: Exception) {
+            removeNewDocument(resolver, uri)
+            throw error
         }
+    }
+
+    fun removeNewDocument(resolver: ContentResolver, uri: Uri) {
+        runCatching { DocumentsContract.deleteDocument(resolver, uri) }
     }
 
     fun saveImages(resolver: ContentResolver, tree: Uri, pages: List<Page>, format: ExportFormat, edge: Int) {
@@ -56,7 +65,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 output.use { writeImage(page, format, edge, it) }
             }
         } catch (error: Exception) {
-            created.forEach { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            created.forEach { removeNewDocument(resolver, it) }
             throw error
         }
     }

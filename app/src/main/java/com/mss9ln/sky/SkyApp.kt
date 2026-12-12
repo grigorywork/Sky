@@ -115,27 +115,40 @@ internal fun SkyApp(model: SkyViewModel) {
         }
     }
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.PDF.mime)) {
-        model.finishExport(it)
+        model.finishExport(it, ExportFormat.PDF)
     }
     val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.PNG.mime)) {
-        model.finishExport(it)
+        model.finishExport(it, ExportFormat.PNG)
     }
     val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.JPEG.mime)) {
-        model.finishExport(it)
+        model.finishExport(it, ExportFormat.JPEG)
     }
     val saveFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
-        model.finishExport(it, intoFolder = true)
+        model.finishExport(it)
+    }
+
+    fun openPicker(onFailure: () -> Unit = {}, launch: () -> Unit) {
+        try {
+            launch()
+        } catch (_: ActivityNotFoundException) {
+            onFailure()
+            model.showMessage("Выбор файлов недоступен")
+        }
     }
 
     val exportPdf = {
-        if (model.stageExport(ExportFormat.PDF, all = true)) savePdf.launch(model.preferences.nextFileStem() + ".pdf")
+        if (model.stageExport(ExportFormat.PDF, all = true)) {
+            openPicker(model::cancelExport) { savePdf.launch(model.preferences.nextFileStem() + ".pdf") }
+        }
     }
     val exportImages: (ExportFormat, Boolean) -> Unit = { format, all ->
         if (model.stageExport(format, all)) {
-            when {
-                all -> saveFolder.launch(null)
-                format == ExportFormat.PNG -> savePng.launch("Sky.png")
-                else -> saveJpeg.launch("Sky.jpg")
+            openPicker(model::cancelExport) {
+                when {
+                    all -> saveFolder.launch(null)
+                    format == ExportFormat.PNG -> savePng.launch("Sky.png")
+                    else -> saveJpeg.launch("Sky.jpg")
+                }
             }
         }
     }
@@ -193,8 +206,8 @@ internal fun SkyApp(model: SkyViewModel) {
                             lensSheet = lensSheet,
                             onLensSheet = { lensSheet = it },
                             cameraControls = { entry.value },
-                            onOpen = { openFiles.launch(arrayOf("image/*", "application/pdf")) },
-                            onAppend = { appendFiles.launch(arrayOf("image/*", "application/pdf")) },
+                            onOpen = { openPicker { openFiles.launch(arrayOf("image/*", "application/pdf")) } },
+                            onAppend = { openPicker { appendFiles.launch(arrayOf("image/*", "application/pdf")) } },
                             onPdf = exportPdf,
                             onImages = exportImages,
                             onToggleGallery = toggleGallery,

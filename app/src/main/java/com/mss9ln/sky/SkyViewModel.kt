@@ -3,12 +3,14 @@ package com.mss9ln.sky
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.CancellationException
@@ -18,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 
 internal enum class SkyScreen { CAMERA, EDITOR, CROP, CLEANUP, MARKUP, SETTINGS }
@@ -127,26 +130,29 @@ internal class SkyPreferences(application: Application) {
     }
 }
 
-internal data class ImportRequest(val uris: List<Uri>, val append: Boolean)
-internal data class ExportRequest(val format: ExportFormat, val pages: List<Page>, val options: ExportOptions)
 internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
 
-internal class SkyViewModel(private val application: Application) : AndroidViewModel(application) {
+internal class SkyViewModel(
+    private val application: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
     private val store = DocumentStore(File(application.noBackupFilesDir, "document"))
     private val ocr = OfflineOcr(application)
     private val exporter = DocumentExporter(store, application.cacheDir, ocr)
     val preferences = SkyPreferences(application)
     val cloud = CloudUpload(viewModelScope)
 
-    var screen by mutableStateOf(SkyScreen.CAMERA)
+    var pendingImport by mutableStateOf(ImportRequest.restore(savedState[IMPORT_REQUEST]))
+        private set
+    var pendingExport by mutableStateOf(ExportRequest.restore(savedState[EXPORT_REQUEST]))
+        private set
+    var screen by mutableStateOf(
+        if (pendingImport != null || pendingExport != null) SkyScreen.EDITOR else SkyScreen.CAMERA,
+    )
         private set
     var pages by mutableStateOf<List<Page>>(emptyList())
         private set
     var selection by mutableStateOf<String?>(null)
-        private set
-    var pendingImport by mutableStateOf<ImportRequest?>(null)
-        private set
-    var pendingExport by mutableStateOf<ExportRequest?>(null)
         private set
     var busy by mutableStateOf(false)
         private set
@@ -164,15 +170,19 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         private set
     private var replacement: String? = null
     private var failedLoad = false
+    private var loading = true
 
     val current get() = pages.find { it.id == selection }
     val canSwitchCaptureMode get() = replacement == null
 
     init {
         PDFBoxResourceLoader.init(application)
-        task("Черновик не открылся", onError = { failedLoad = true }) {
+        task("Черновик не открылся", onError = { failedLoad = true }, onSettled = {
+            loading = false
+            savedState.get<Uri>(EXPORT_RESULT)?.let(::writeExport)
+        }) {
             pages = withContext(Dispatchers.IO) { store.load() }
-            selection = pages.firstOrNull()?.id
+            selection = pendingExport?.pageId?.takeIf { id -> pages.any { it.id == id } } ?: pages.firstOrNull()?.id
         }
     }
 
@@ -220,17 +230,21 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     }
 
     fun queueImport(uris: List<Uri>, append: Boolean = false) {
-        if (uris.isNotEmpty()) pendingImport = ImportRequest(uris.distinct(), append)
+        if (uris.isEmpty()) return
+        val request = ImportRequest(uris.distinct(), append)
+        pendingImport = request
+        savedState[IMPORT_REQUEST] = request.save()
     }
 
     fun cancelImport() {
         pendingImport = null
+        savedState.remove<Bundle>(IMPORT_REQUEST)
     }
 
     fun import(add: Boolean) {
         val request = pendingImport ?: return
         if (!canEdit()) return
-        pendingImport = null
+        cancelImport()
         val existing = pages
         task("Файл не открылся") {
             val merged = withContext(Dispatchers.IO) {
@@ -380,26 +394,46 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
     }
 
     fun stageExport(format: ExportFormat, all: Boolean): Boolean {
-        if (!canEdit()) return false
-        val target = if (all) pages else listOfNotNull(current)
-        if (target.isEmpty()) return false
-        pendingExport = ExportRequest(format, target, preferences.exportOptions)
+        if (!canEdit() || pages.isEmpty()) return false
+        val pageId = if (all) null else (current?.id ?: return false)
+        val request = ExportRequest(format, pageId, preferences.exportOptions)
+        pendingExport = request
+        savedState[EXPORT_REQUEST] = request.save()
         return true
     }
 
-    fun finishExport(uri: Uri?, intoFolder: Boolean = false) {
-        val request = pendingExport ?: return
+    fun cancelExport() {
         pendingExport = null
-        if (uri == null) return
+        savedState.remove<Bundle>(EXPORT_REQUEST)
+        savedState.remove<Uri>(EXPORT_RESULT)
+    }
+
+    fun finishExport(uri: Uri?, format: ExportFormat? = null) {
+        val request = pendingExport ?: return
+        if (format != (if (request.intoFolder) null else request.format)) return
+        if (uri == null) cancelExport()
+        else if (loading) savedState[EXPORT_RESULT] = uri
+        else writeExport(uri)
+    }
+
+    private fun writeExport(uri: Uri) {
+        val request = pendingExport ?: return
+        cancelExport()
+        val target = request.pageId?.let { id -> pages.filter { it.id == id } } ?: pages
         task("Экспорт не завершён") {
             withContext(Dispatchers.IO) {
-                if (intoFolder) {
-                    exporter.saveImages(application.contentResolver, uri, request.pages, request.format, request.options.edge)
+                val resolver = application.contentResolver
+                if (target.isEmpty()) {
+                    if (!request.intoFolder) exporter.removeNewDocument(resolver, uri)
+                    throw IOException("Черновик недоступен")
+                }
+                if (request.intoFolder) {
+                    exporter.saveImages(resolver, uri, target, request.format, request.options.edge)
                 } else {
-                    exporter.save(application.contentResolver, uri, request.pages, request.format, request.options)
+                    exporter.save(resolver, uri, target, request.format, request.options)
                 }
             }
-            message = if (intoFolder) "Страницы сохранены" else "Файл сохранён"
+            message = if (request.intoFolder) "Страницы сохранены" else "Файл сохранён"
         }
     }
 
@@ -464,7 +498,12 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
         return !busy && pendingExport == null && preparedShare == null && cloud.panel == null
     }
 
-    private fun task(errorText: String, onError: () -> Unit = {}, block: suspend () -> Unit) {
+    private fun task(
+        errorText: String,
+        onError: () -> Unit = {},
+        onSettled: () -> Unit = {},
+        block: suspend () -> Unit,
+    ) {
         busy = true
         viewModelScope.launch {
             try {
@@ -481,6 +520,13 @@ internal class SkyViewModel(private val application: Application) : AndroidViewM
             } finally {
                 busy = false
             }
+            onSettled()
         }
+    }
+
+    private companion object {
+        const val IMPORT_REQUEST = "picker.import"
+        const val EXPORT_REQUEST = "picker.export"
+        const val EXPORT_RESULT = "picker.destination"
     }
 }
