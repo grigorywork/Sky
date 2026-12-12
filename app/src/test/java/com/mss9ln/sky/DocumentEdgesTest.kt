@@ -50,6 +50,19 @@ class DocumentEdgesTest {
     }
 
     @Test
+    fun failedCaptureAllowsTheSamePageAfterItIsStableAgain() {
+        val frame = CaptureSample.from(sample(inverted = false), width, height)
+        val gate = AutoCaptureGate()
+        repeat(2) { assertFalse(gate.ready(frame)) }
+        assertTrue(gate.ready(frame))
+
+        gate.retry()
+
+        repeat(2) { assertFalse(gate.ready(frame)) }
+        assertTrue(gate.ready(frame))
+    }
+
+    @Test
     fun turningPageKeepsTheCorrectionWithThePage() {
         val quad = checkNotNull(DocumentEdges.find(sample(inverted = false), width, height))
         val page = Page("scan", perspective = quad)

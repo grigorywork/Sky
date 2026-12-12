@@ -1,7 +1,6 @@
 package com.mss9ln.sky
 
 import android.Manifest
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -20,8 +19,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -38,13 +39,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -66,7 +67,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -87,27 +87,20 @@ internal fun CaptureScreen(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    fun hasPermission() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-        PackageManager.PERMISSION_GRANTED
-
-    var allowed by remember { mutableStateOf(hasPermission()) }
+    var allowed by remember { mutableStateOf(context.hasCameraPermission()) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) allowed = hasPermission()
+            if (event == Lifecycle.Event.ON_RESUME) allowed = context.hasCameraPermission()
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    val lenses by produceState<List<Lens>?>(null, allowed) {
-        value = if (allowed) withContext(Dispatchers.IO) {
-            runCatching { CameraCatalog.read(context) }.getOrDefault(emptyList())
-        } else null
-    }
+    val lenses by availableCameraLenses(allowed)
     val available = lenses.orEmpty()
-    val main = available.firstOrNull { !it.isFront } ?: available.firstOrNull()
-    val chosen = available.find { it.id == model.preferences.lens } ?: main
+    val main = available.preferredLens(null)
+    val chosen = available.preferredLens(model.preferences.lens)
     var ready by remember(chosen?.id) { mutableStateOf(false) }
     var error by remember(chosen?.id) { mutableStateOf<String?>(null) }
     var preview by remember(chosen?.id) { mutableStateOf<CameraPreview?>(null) }
@@ -121,7 +114,6 @@ internal fun CaptureScreen(
     val gate = remember(chosen?.id, mode, model.preferences.autoShutter) { AutoCaptureGate() }
     val capture: () -> Unit = {
         if (cameraReady) {
-            gate.noteCapture()
             shotMode = mode
             preview?.capture()
         }
@@ -164,8 +156,12 @@ internal fun CaptureScreen(
                         if (it) error = null
                     },
                     onError = { error = it },
-                    onPhoto = { file -> model.captured(file, shotMode) },
+                    onPhoto = { file ->
+                        gate.noteCapture()
+                        model.captured(file, shotMode)
+                    },
                     onTorch = { torch = it },
+                    onCaptureFailed = gate::retry,
                 )
             }
         }
@@ -179,8 +175,11 @@ internal fun CaptureScreen(
                 if (result == null) return@LaunchedEffect
                 if (bitmap != null) {
                     launch { reveal.animateTo(1f, tween(120)) }
-                    delay(1850)
-                    reveal.animateTo(0f, tween(150))
+                    launch {
+                        delay(1850)
+                        reveal.animateTo(0f, tween(150))
+                    }
+                    delay(2000)
                 }
                 model.finishCaptureReview(review.page.id)
             }
@@ -220,7 +219,9 @@ internal fun CaptureScreen(
                         )
                     }
                 }
-                SkyAction(Icons.Filled.Settings, "Настройки", onClick = { model.show(SkyScreen.SETTINGS) })
+                SkyAction(Icons.Filled.Settings, "Настройки", enabled = !model.busy && review == null) {
+                    model.show(SkyScreen.SETTINGS)
+                }
             }
         }
 
@@ -326,20 +327,25 @@ internal fun CaptureScreen(
     }
 
     if (lensSheet && chosen != null && available.size > 1) {
-        ModalBottomSheet(onDismissRequest = { onLensSheet(false) }) {
-            Text("Камера", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
-            available.forEach { option ->
-                val selected = option.id == chosen.id
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                        model.preferences.chooseLens(option.id)
-                        onLensSheet(false)
-                    }.padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(option.title)
-                    if (selected) Icon(Icons.Filled.Check, "Выбрано")
+        ModalBottomSheet(
+            onDismissRequest = { onLensSheet(false) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Камера", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
+                available.forEach { option ->
+                    val selected = option.id == chosen.id
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                            model.preferences.chooseLens(option.id)
+                            onLensSheet(false)
+                        }.padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(option.title)
+                        if (selected) Icon(Icons.Filled.Check, "Выбрано")
+                    }
                 }
             }
         }
@@ -354,6 +360,7 @@ private fun LivePreview(
     onError: (String) -> Unit,
     onPhoto: (java.io.File) -> Unit,
     onTorch: (Boolean) -> Unit,
+    onCaptureFailed: () -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -361,8 +368,9 @@ private fun LivePreview(
     val error by rememberUpdatedState(onError)
     val photo by rememberUpdatedState(onPhoto)
     val torch by rememberUpdatedState(onTorch)
+    val captureFailed by rememberUpdatedState(onCaptureFailed)
     val view = remember(context, lens.id) {
-        CameraPreview(context, lens, { ready(it) }, { error(it) }, { photo(it) }, { torch(it) })
+        CameraPreview(context, lens, { ready(it) }, { error(it) }, { photo(it) }, { torch(it) }, { captureFailed() })
     }
 
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())

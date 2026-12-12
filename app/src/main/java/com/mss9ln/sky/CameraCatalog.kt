@@ -1,6 +1,8 @@
 package com.mss9ln.sky
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
@@ -8,6 +10,13 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.util.Size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
@@ -26,6 +35,22 @@ internal data class Lens(
 ) {
     val id get() = if (physicalId == null) cameraId else cameraId + "/" + physicalId
     val isFront get() = facing == CameraCharacteristics.LENS_FACING_FRONT
+}
+
+internal fun Context.hasCameraPermission(): Boolean =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+internal fun List<Lens>.preferredLens(id: String?): Lens? =
+    firstOrNull { it.id == id } ?: firstOrNull { !it.isFront } ?: firstOrNull()
+
+@Composable
+internal fun availableCameraLenses(allowed: Boolean): State<List<Lens>?> {
+    val context = LocalContext.current
+    return produceState(null, context, allowed) {
+        value = if (allowed) withContext(Dispatchers.IO) {
+            runCatching { CameraCatalog.read(context) }.getOrDefault(emptyList())
+        } else null
+    }
 }
 
 internal object CameraCatalog {

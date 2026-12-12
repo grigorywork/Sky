@@ -44,4 +44,9 @@ internal class AutoCaptureGate {
         captured = last
         stable = 0
     }
+
+    fun retry() {
+        last = null
+        stable = 0
+    }
 }

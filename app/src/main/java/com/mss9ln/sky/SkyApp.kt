@@ -158,7 +158,7 @@ internal fun SkyApp(model: SkyViewModel) {
             SkyScreen.CAMERA -> if (lensSheet) lensSheet = false else model.backFromCamera()
             SkyScreen.EDITOR -> model.show(SkyScreen.CAMERA)
             SkyScreen.CROP, SkyScreen.CLEANUP, SkyScreen.MARKUP -> model.show(SkyScreen.EDITOR)
-            SkyScreen.SETTINGS -> model.show(model.settingsBack)
+            SkyScreen.SETTINGS -> model.backFromSettings()
         }
     }
 
@@ -310,18 +310,23 @@ private fun SkyDestination(
                 },
             )
         }
-        SkyScreen.SETTINGS -> SettingsScreen(
-            preferences = model.preferences,
-            lensName = model.preferences.lens?.let { key ->
-                remember(key) { runCatching { CameraCatalog.read(context).find { it.id == key }?.title }.getOrNull() }
-            } ?: "Основная",
-            onBack = { model.show(model.settingsBack) },
-            onLenses = { model.show(SkyScreen.CAMERA); onLensSheet(true) },
-            onMessage = model::showMessage,
-            canClearCache = !model.busy,
-            onClearCache = model::clearCache,
-            onToggleGallery = onToggleGallery,
-            onToggleOcr = model::toggleOcr,
-        )
+        SkyScreen.SETTINGS -> {
+            val lenses by availableCameraLenses(context.hasCameraPermission())
+            val available = lenses.orEmpty()
+            SettingsScreen(
+                preferences = model.preferences,
+                lensName = available.takeIf { it.size > 1 }?.preferredLens(model.preferences.lens)?.title,
+                onBack = model::backFromSettings,
+                onLenses = {
+                    model.backFromSettings()
+                    onLensSheet(true)
+                },
+                onMessage = model::showMessage,
+                canClearCache = !model.busy,
+                onClearCache = model::clearCache,
+                onToggleGallery = onToggleGallery,
+                onToggleOcr = model::toggleOcr,
+            )
+        }
     }
 }

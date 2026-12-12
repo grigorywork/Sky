@@ -41,6 +41,7 @@ internal class CameraPreview(
     private val onError: (String) -> Unit,
     private val onPhoto: (File) -> Unit,
     private val onTorch: (Boolean) -> Unit,
+    private val onCaptureFailed: () -> Unit,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var running = false
     private var worker: CameraSession? = null
@@ -86,7 +87,7 @@ internal class CameraPreview(
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         stop()
-        return true
+        return !CameraQueue.releaseAfterClose(surface)
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
@@ -94,12 +95,23 @@ internal class CameraPreview(
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
         configureTransform()
-        worker = CameraSession(context, lens, onReady, onError, onPhoto).also { it.open(texture) }
+        lateinit var next: CameraSession
+        next = CameraSession(
+            context.applicationContext, lens, texture,
+            onReady = { if (worker === next) onReady(it) },
+            onError = { if (worker === next) onError(it) },
+            onPhoto = { if (worker === next) onPhoto(it) else it.delete() },
+            onCaptureFailed = { if (worker === next) onCaptureFailed() },
+            onStopped = { if (worker === next) worker = null },
+        )
+        worker = next
+        CameraQueue.request(next)
     }
 
     private fun stop() {
-        worker?.close()
+        val old = worker
         worker = null
+        old?.let(CameraQueue::cancel)
         onReady(false)
         onTorch(false)
     }
@@ -126,19 +138,65 @@ internal class CameraPreview(
     }
 }
 
+// CameraDevice.close() is asynchronous. Calls to the queue run on the main thread.
+private object CameraQueue {
+    private var active: CameraSession? = null
+    private var pending: CameraSession? = null
+
+    fun request(session: CameraSession) {
+        pending?.abandon()
+        pending = session
+        val previous = active
+        if (previous == null) openNext() else previous.close()
+    }
+
+    fun cancel(session: CameraSession) {
+        if (active === session) session.close()
+        if (pending === session) {
+            pending = null
+            session.abandon()
+        }
+    }
+
+    fun releaseAfterClose(texture: SurfaceTexture): Boolean {
+        val owner = active?.takeIf { it.texture === texture } ?: return false
+        owner.releaseTextureAfterClose = true
+        return true
+    }
+
+    fun closed(session: CameraSession) {
+        if (active !== session) return
+        active = null
+        openNext()
+    }
+
+    private fun openNext() {
+        val next = pending ?: return
+        pending = null
+        active = next
+        next.open()
+    }
+}
+
 private class CameraSession(
     private val context: Context,
     private val lens: Lens,
+    val texture: SurfaceTexture,
     private val onReady: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
     private val onPhoto: (File) -> Unit,
+    private val onCaptureFailed: () -> Unit,
+    private val onStopped: () -> Unit,
 ) {
-    private val thread = HandlerThread("SkyCamera").apply { start() }
-    private val handler = Handler(thread.looper)
+    private val thread = HandlerThread("SkyCamera")
+    private lateinit var handler: Handler
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean(false)
 
+    var releaseTextureAfterClose = false
     private var opening = false
+    private var deviceClosing = false
+    private var released = false
     private var capturing = false
     private var captureGeneration = 0
     private var device: CameraDevice? = null
@@ -148,7 +206,9 @@ private class CameraSession(
     private var torch = false
 
     @SuppressLint("MissingPermission")
-    fun open(texture: SurfaceTexture) {
+    fun open() {
+        thread.start()
+        handler = Handler(thread.looper)
         handler.post {
             if (closed.get()) return@post
             try {
@@ -169,26 +229,29 @@ private class CameraSession(
     private val stateCallback = object : CameraDevice.StateCallback() {
         override fun onOpened(camera: CameraDevice) {
             opening = false
-            if (closed.get()) {
-                camera.close()
-                thread.quitSafely()
-                return
-            }
             device = camera
-            configure(camera)
+            if (closed.get()) {
+                closeDevice()
+            } else {
+                configure(camera)
+            }
         }
 
         override fun onDisconnected(camera: CameraDevice) {
             opening = false
-            camera.close()
+            device = camera
             fail("Камера недоступна")
+            closeDevice()
         }
 
         override fun onError(camera: CameraDevice, error: Int) {
             opening = false
-            camera.close()
+            device = camera
             fail("Камера не открылась")
+            closeDevice()
         }
+
+        override fun onClosed(camera: CameraDevice) = release()
     }
 
     @Suppress("DEPRECATION")
@@ -318,9 +381,15 @@ private class CameraSession(
     }
 
     private fun reportCaptureError() {
+        if (!capturing || closed.get()) return
         capturing = false
         ready(true)
-        main.post { if (!closed.get()) onError("Снимок не получен") }
+        main.post {
+            if (!closed.get()) {
+                onCaptureFailed()
+                onError("Снимок не получен")
+            }
+        }
     }
 
     private fun ready(value: Boolean) {
@@ -328,19 +397,45 @@ private class CameraSession(
     }
 
     private fun fail(text: String) {
-        if (close()) main.post { onReady(false); onError(text) }
-        else if (!opening) thread.quitSafely()
+        if (close()) {
+            main.post {
+                onReady(false)
+                onError(text)
+            }
+        }
     }
+
+    fun abandon() = onStopped()
 
     fun close(): Boolean {
         if (!closed.compareAndSet(false, true)) return false
-        handler.post {
-            session?.close()
-            device?.close()
-            imageReader?.close()
-            previewSurface?.release()
-            if (!opening) thread.quitSafely()
-        }
+        handler.post(::closeDevice)
         return true
+    }
+
+    private fun closeDevice() {
+        if (opening || deviceClosing || released) return
+        session?.close()
+        val camera = device
+        if (camera == null) {
+            release()
+        } else {
+            deviceClosing = true
+            camera.close()
+        }
+    }
+
+    private fun release() {
+        if (released) return
+        released = true
+        closed.set(true)
+        imageReader?.close()
+        previewSurface?.release()
+        thread.quitSafely()
+        main.post {
+            if (releaseTextureAfterClose) texture.release()
+            onStopped()
+            CameraQueue.closed(this)
+        }
     }
 }

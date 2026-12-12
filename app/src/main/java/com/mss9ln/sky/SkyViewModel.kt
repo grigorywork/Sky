@@ -162,8 +162,7 @@ internal class SkyViewModel(
         private set
     var captureReview by mutableStateOf<CaptureReview?>(null)
         private set
-    var settingsBack = SkyScreen.CAMERA
-        private set
+    private var settingsBack = SkyScreen.CAMERA
     var cameraBack = false
         private set
     var cardBackSide by mutableStateOf(false)
@@ -190,11 +189,19 @@ internal class SkyViewModel(
 
     fun show(destination: SkyScreen) {
         captureReview = null
-        if (destination == SkyScreen.SETTINGS) settingsBack = screen
-        if (destination != SkyScreen.SETTINGS) replacement = null
-        if (destination != SkyScreen.SETTINGS) cardBackSide = false
+        if (destination == SkyScreen.SETTINGS) {
+            settingsBack = screen
+            screen = destination
+            return
+        }
+        replacement = null
+        cardBackSide = false
         cameraBack = false
         screen = destination
+    }
+
+    fun backFromSettings() {
+        screen = settingsBack
     }
 
     fun showAddPage() {
@@ -277,7 +284,6 @@ internal class SkyViewModel(
         val returnToEditor = replace || card && cardBackSide
         val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
         val gallery = preferences.galleryCopies
-        replacement = null
         task("Фото не сохранилось") {
             val (next, first) = withContext(Dispatchers.IO) {
                 val captured = store.capture(file, mode == CaptureMode.BOOK && !replace).map { page ->
