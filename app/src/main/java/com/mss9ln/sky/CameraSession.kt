@@ -14,6 +14,7 @@ import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.media.Image
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
@@ -207,6 +208,8 @@ private class CameraSession(
     private var released = false
     private var capturing = false
     private var captureGeneration = 0
+    private var captureTimestamp: Long? = null
+    private var earlyImage: Image? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
@@ -375,6 +378,16 @@ private class CameraSession(
                     set(CaptureRequest.JPEG_QUALITY, 92.toByte())
                 }
                 active.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureStarted(
+                        session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long,
+                    ) {
+                        if (!capturing || closed.get() || generation != captureGeneration) return
+                        captureTimestamp = timestamp
+                        val image = earlyImage ?: return
+                        earlyImage = null
+                        acceptImage(image)
+                    }
+
                     override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
                         if (capturing && generation == captureGeneration) reportCaptureError()
                     }
@@ -390,18 +403,34 @@ private class CameraSession(
         if (closed.get() || reader !== imageReader) return
         try {
             val image = reader.acquireNextImage() ?: return
+            if (!capturing || closed.get()) image.close()
+            else if (captureTimestamp == null) {
+                // JPEG delivery and capture callbacks are queued independently.
+                earlyImage?.close()
+                earlyImage = image
+            } else acceptImage(image)
+        } catch (_: Exception) {
+            reportCaptureError()
+        }
+    }
+
+    private fun acceptImage(image: Image) {
+        try {
             image.use {
-                if (!capturing || closed.get()) return
+                if (closed.get() || image.timestamp != captureTimestamp) return
                 val photo = File.createTempFile("sky-capture-", ".jpg", application.cacheDir)
                 try {
                     val bytes = image.planes[0].buffer
                     photo.outputStream().channel.use { channel ->
                         while (bytes.hasRemaining()) channel.write(bytes)
                     }
-                    capturing = false
-                    ready(true)
+                    clearCapture()
                     main.post {
-                        if (closed.get()) photo.delete() else onPhoto(photo)
+                        if (closed.get()) photo.delete()
+                        else {
+                            onPhoto(photo)
+                            onReady(true)
+                        }
                     }
                 } catch (error: Exception) {
                     photo.delete()
@@ -415,7 +444,7 @@ private class CameraSession(
 
     private fun reportCaptureError() {
         if (!capturing || closed.get()) return
-        capturing = false
+        clearCapture()
         ready(true)
         main.post {
             if (!closed.get()) {
@@ -423,6 +452,13 @@ private class CameraSession(
                 onError("Снимок не получен")
             }
         }
+    }
+
+    private fun clearCapture() {
+        capturing = false
+        captureTimestamp = null
+        earlyImage?.close()
+        earlyImage = null
     }
 
     private fun ready(value: Boolean) {
@@ -462,6 +498,7 @@ private class CameraSession(
         if (released) return
         released = true
         closed.set(true)
+        clearCapture()
         imageReader?.close()
         previewSurface?.release()
         thread.quitSafely()
