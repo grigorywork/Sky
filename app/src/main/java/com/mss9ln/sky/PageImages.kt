@@ -295,12 +295,16 @@ internal object PageImages {
         options.inJustDecodeBounds = false
         val longest = max(options.outWidth, options.outHeight)
         val pixels = options.outWidth.toLong() * options.outHeight
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && edge >= HIGH_EXPORT_EDGE &&
-            longest > edge && pixels > MAX_DECODE_PIXELS && options.outMimeType == "image/jpeg"
-        ) {
+        val detailedJpeg = edge >= HIGH_EXPORT_EDGE && longest > edge &&
+            pixels > MAX_DECODE_PIXELS && options.outMimeType == "image/jpeg"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && detailedJpeg) {
             decodeLargeJpeg(file, turns)?.let { return it }
         }
-        options.inSampleSize = photoSample(longest, pixels, edge)
+        // Android 8 can use decoder density scaling for the bounded camera resolution.
+        val cameraSizedDecode = Build.VERSION.SDK_INT < Build.VERSION_CODES.P &&
+            detailedJpeg && pixels <= MAX_CAPTURE_JPEG_PIXELS
+        val pixelLimit = if (cameraSizedDecode) MAX_CAPTURE_JPEG_PIXELS else MAX_DECODE_PIXELS
+        options.inSampleSize = photoSample(longest, pixels, edge, pixelLimit)
         val sampledLongest = ((longest.toLong() + options.inSampleSize - 1) / options.inSampleSize).toInt()
         if (sampledLongest > edge) {
             // Request the final raster size in the decoder instead of decoding an oversized bitmap first.
@@ -345,9 +349,9 @@ internal object PageImages {
         return bitmap.fitPhoto(edge).transformPhoto(transform)
     }
 
-    private fun photoSample(longest: Int, pixels: Long, edge: Int): Int {
+    private fun photoSample(longest: Int, pixels: Long, edge: Int, pixelLimit: Long = MAX_DECODE_PIXELS): Int {
         var sample = 1
-        while (longest / sample >= 2L * edge || pixels / sample / sample > MAX_DECODE_PIXELS) sample *= 2
+        while (longest / sample >= 2L * edge || pixels / sample / sample > pixelLimit) sample *= 2
         return sample
     }
 

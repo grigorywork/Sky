@@ -10,6 +10,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 internal const val CAMERA_JPEG_QUALITY = 96
+internal const val MAX_CAPTURE_JPEG_PIXELS = 12_500_000L
 
 internal fun Image.writeCameraJpeg(photo: File, orientation: Int) {
     when (format) {
