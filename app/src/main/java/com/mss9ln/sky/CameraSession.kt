@@ -278,8 +278,11 @@ private class CameraSession(
                 opening = true
                 application.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
             } catch (error: Exception) {
+                // A restarting camera provider can temporarily remove an otherwise valid camera ID.
+                val shouldReconnect = (error is CameraAccessException && error.canReconnect()) ||
+                    (opening && error is IllegalArgumentException)
                 opening = false
-                fail("Камера не открылась", error is CameraAccessException && error.canReconnect())
+                fail("Камера не открылась", shouldReconnect)
             }
         }
     }
