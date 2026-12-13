@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -302,12 +303,19 @@ internal fun CaptureScreen(
                         Box {
                             FilledTonalButton(
                                 onClick = { modeMenu = true }, enabled = cameraReady,
-                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Режим съёмки" },
+                                modifier = Modifier.heightIn(min = 48.dp).semantics {
+                                    contentDescription = "Режим съёмки"
+                                    if (book) stateDescription = mode.title
+                                },
                             ) {
-                                val title = if (mode == CaptureMode.CARD) {
-                                    if (model.cardBackSide) "Оборот" else "Лицевая"
-                                } else mode.title
-                                Text(title, maxLines = 1)
+                                if (book) {
+                                    Icon(painterResource(R.drawable.ic_book_mode), null, Modifier.size(24.dp))
+                                } else {
+                                    val title = if (mode == CaptureMode.CARD) {
+                                        if (model.cardBackSide) "Оборот" else "Лицевая"
+                                    } else mode.title
+                                    Text(title, maxLines = 1)
+                                }
                             }
                             DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                                 CaptureMode.entries.forEach { option ->
