@@ -1,0 +1,93 @@
+package com.mss9ln.sky
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.util.Size
+import java.io.File
+import java.io.IOException
+
+internal const val MAX_RASTER_PIXELS = 8_000_000L
+
+internal object RegionRaster {
+    private const val FILTER_ROWS = 2
+
+    @Suppress("DEPRECATION")
+    fun decode(file: File, area: Rect, size: Size, jpeg: Boolean, checkpoint: () -> Unit): Bitmap? {
+        val edge = maxOf(size.width, size.height)
+        val longest = maxOf(area.width(), area.height())
+        val shortest = minOf(area.width(), area.height())
+        var sample = 1
+        while (longest / sample >= 2L * edge && shortest / sample >= 2) sample *= 2
+        val sampledWidth = (area.width() + sample - 1) / sample
+        val sampledHeight = (area.height() + sample - 1) / sample
+        val needsStrips = sampledWidth.toLong() * sampledHeight > MAX_RASTER_PIXELS
+        if (needsStrips && !jpeg) return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return try {
+            val decoder = BitmapRegionDecoder.newInstance(file.path, false) ?: return null
+            try {
+                if (needsStrips) decoder.decodeStrips(area, size, sampledWidth, options, checkpoint)
+                else decoder.decodeRegion(area, options)?.let { bitmap ->
+                    bitmap.replaceWith(Bitmap.createScaledBitmap(bitmap, size.width, size.height, true))
+                }
+            } finally {
+                decoder.recycle()
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun BitmapRegionDecoder.decodeStrips(
+        area: Rect,
+        size: Size,
+        sampledWidth: Int,
+        options: BitmapFactory.Options,
+        checkpoint: () -> Unit,
+    ): Bitmap {
+        val sample = options.inSampleSize
+        val rows = area.height() / sample
+        // The extra row leaves room for an uneven last sample at the bottom of the source.
+        val stripRows = (MAX_RASTER_PIXELS / sampledWidth).toInt() - 2 * FILTER_ROWS - 1
+        val result = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+        result.setHasAlpha(false)
+        val canvas = Canvas(result)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val scale = size.height.toFloat() / rows
+        try {
+            for (start in 0 until rows step stripRows) {
+                checkpoint()
+                val end = minOf(rows, start + stripRows)
+                val top = maxOf(0, start - FILTER_ROWS)
+                val bottom = minOf(rows, end + FILTER_ROWS)
+                val source = Rect(
+                    area.left, area.top + top * sample, area.right,
+                    if (bottom == rows) area.bottom else area.top + bottom * sample,
+                )
+                val strip = decodeRegion(source, options) ?: throw IOException("Фото не открывается")
+                try {
+                    val saved = canvas.save()
+                    canvas.clipRect(0f, start * scale, size.width.toFloat(), end * scale)
+                    canvas.drawBitmap(strip, null, RectF(0f, top * scale, size.width.toFloat(), (top + strip.height) * scale), paint)
+                    canvas.restoreToCount(saved)
+                } finally {
+                    strip.recycle()
+                }
+            }
+            return result
+        } catch (error: Exception) {
+            result.recycle()
+            throw error
+        }
+    }
+}

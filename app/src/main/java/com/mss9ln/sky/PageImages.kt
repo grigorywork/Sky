@@ -9,8 +9,11 @@ import android.graphics.Paint
 import android.os.ParcelFileDescriptor
 import java.io.File
 import java.io.IOException
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal object PageImages {
     fun isImage(file: File): Boolean {
@@ -28,37 +31,43 @@ internal object PageImages {
         checkpoint: () -> Unit = {},
     ): Bitmap {
         checkpoint()
-        val rotateWithExif = page.pdfIndex == null && page.region == Crop.Full && page.bookCurve == null
+        val detailed = edge >= NORMAL_EXPORT_EDGE
         val perspective = page.perspective
+        val directCrop = detailed && perspective == null && page.bookCurve == null
+        val rotateAtSource = directCrop || (page.region == Crop.Full && page.bookCurve == null && (detailed || page.pdfIndex == null))
+        val sourceTurns = if (rotateAtSource) page.turns else 0
         val sourceCrop = when {
-            page.pdfIndex != null || edge < HIGH_EXPORT_EDGE -> Crop.Full
+            !detailed -> Crop.Full
+            directCrop -> page.region.turned(sourceTurns).part(page.crop)
             page.region != Crop.Full -> page.region
-            rotateWithExif && perspective != null -> perspective.boundingCrop()
-            rotateWithExif && page.spots.isEmpty() -> page.crop
+            perspective != null && rotateAtSource -> perspective.boundingCrop()
             else -> Crop.Full
         }
-        val croppedPhoto = if (sourceCrop == Crop.Full) null else {
-            PageRasterSource.readJpegRegion(file, sourceCrop, edge, if (rotateWithExif) page.turns else 0)
-        }
-        var bitmap = croppedPhoto ?: page.pdfIndex?.let { index ->
+        val perspectiveFrame = if (page.region == Crop.Full) sourceCrop else Crop.Full
+        val workingEdge: ((Int, Int) -> Int)? = if (detailed && !directCrop) {
+            { width, height -> neededEdge(width, height, edge, page, perspectiveFrame, if (rotateAtSource) 0 else page.turns) }
+        } else null
+        var bitmap = if (page.pdfIndex != null) {
             val descriptor = if (pdfCache == null) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             else PdfPreviews.open(file, pdfCache, checkpoint)
-            PageRasterSource.renderPdf(descriptor, index, edge)
-        } ?: PageRasterSource.readPhoto(file, edge, if (rotateWithExif) page.turns else 0)
+            PageRasterSource.renderPdf(descriptor, page.pdfIndex, edge, sourceCrop, sourceTurns, workingEdge)
+        } else if (detailed) {
+            PageRasterSource.readDetailedPhoto(file, edge, sourceCrop, sourceTurns, workingEdge, checkpoint)
+        } else {
+            PageRasterSource.readPhoto(file, edge, sourceTurns)
+        }
         try {
             checkpoint()
-            if (croppedPhoto == null) bitmap = bitmap.cropTo(page.region)
+            if (!detailed) bitmap = bitmap.cropTo(page.region)
             page.bookCurve?.let { bitmap = bitmap.flattenBook(it) }
-            if (page.turns != 0 && !rotateWithExif) {
+            if (page.turns != 0 && !rotateAtSource) {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
-            if (perspective != null) {
-                val frame = if (croppedPhoto != null && rotateWithExif) sourceCrop else Crop.Full
-                bitmap = bitmap.warp(perspective, frame)
-            }
-            if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots)
-            if (croppedPhoto == null || page.region != Crop.Full || perspective != null) bitmap = bitmap.cropTo(page.crop)
+            if (perspective != null) bitmap = bitmap.warp(perspective, perspectiveFrame)
+            if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots, if (directCrop) page.crop else Crop.Full)
+            if (!directCrop) bitmap = bitmap.cropTo(page.crop)
+            if (detailed) bitmap = bitmap.fitRaster(edge)
             if (applyFilter) {
                 val grayscale = page.filter == PageFilter.MONO
                 if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground, checkpoint))
@@ -132,16 +141,18 @@ internal object PageImages {
         return replaceWith(result)
     }
 
-    private fun Bitmap.clean(spots: List<PageSpot>): Bitmap {
+    private fun Bitmap.clean(spots: List<PageSpot>, frame: Crop): Bitmap {
         val result = if (isMutable) this else copy(Bitmap.Config.ARGB_8888, true)
             ?: throw IOException("Страница не открылась")
         val canvas = Canvas(result)
         val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+        val scaleX = width / (frame.right - frame.left)
+        val scaleY = height / (frame.bottom - frame.top)
         for (spot in spots) {
             brush.color = spot.color
             canvas.drawOval(
-                (spot.x - spot.rx) * width, (spot.y - spot.ry) * height,
-                (spot.x + spot.rx) * width, (spot.y + spot.ry) * height, brush,
+                (spot.x - spot.rx - frame.left) * scaleX, (spot.y - spot.ry - frame.top) * scaleY,
+                (spot.x + spot.rx - frame.left) * scaleX, (spot.y + spot.ry - frame.top) * scaleY, brush,
             )
         }
         return replaceWith(result)
@@ -163,6 +174,30 @@ internal object PageImages {
         return hasSoftDocumentEdges(sampleLight(bitmap, width, height), width, height)
     }
 
+    private fun Crop.part(crop: Crop): Crop {
+        if (crop == Crop.Full) return this
+        val width = right - left
+        val height = bottom - top
+        val x = (left + crop.left * width).coerceIn(left, Math.nextDown(right))
+        val y = (top + crop.top * height).coerceIn(top, Math.nextDown(bottom))
+        val endX = (left + crop.right * width).coerceIn(Math.nextUp(x), right)
+        val endY = (top + crop.bottom * height).coerceIn(Math.nextUp(y), bottom)
+        return Crop(x, y, endX, endY)
+    }
+
+    private fun neededEdge(width: Int, height: Int, edge: Int, page: Page, frame: Crop, laterTurns: Int): Int {
+        val turnedWidth = if (laterTurns % 2 == 0) width else height
+        val turnedHeight = if (laterTurns % 2 == 0) height else width
+        val (w, h) = page.perspective?.pointsIn(frame, turnedWidth, turnedHeight)?.documentSize()
+            ?: (turnedWidth.toFloat() to turnedHeight.toFloat())
+        val visible = maxOf(w * (page.crop.right - page.crop.left), h * (page.crop.bottom - page.crop.top)).coerceAtLeast(1f)
+        // The contour and book mesh need the source outside the final crop during correction.
+        val longest = maxOf(width, height)
+        val needed = ceil(longest * edge.toDouble() / visible).toInt()
+        val limit = floor(longest * sqrt(MAX_RASTER_PIXELS.toDouble() / width / height)).toInt() - 1
+        return minOf(needed, limit).coerceAtLeast(1)
+    }
+
     private fun PageQuad.boundingCrop(): Crop {
         val points = corners
         // Keep a small margin around the contour when converting it to integer JPEG pixels.
@@ -176,18 +211,11 @@ internal object PageImages {
     }
 
     private fun Bitmap.warp(shape: PageQuad, frame: Crop): Bitmap {
-        val points = shape.corners
-        val widthScale = (width - 1) / (frame.right - frame.left)
-        val heightScale = (height - 1) / (frame.bottom - frame.top)
-        val from = FloatArray(8) { i ->
-            val corner = points[i / 2]
-            if (i % 2 == 0) (corner.x - frame.left) * widthScale else (corner.y - frame.top) * heightScale
-        }
-        fun distance(a: Int, b: Int) =
-            hypot(from[a * 2] - from[b * 2], from[a * 2 + 1] - from[b * 2 + 1])
+        val from = shape.pointsIn(frame, width, height)
         val edge = maxOf(width, height)
-        val w = ((distance(0, 1) + distance(3, 2)) / 2f).roundToInt().coerceIn(1, edge)
-        val h = ((distance(0, 3) + distance(1, 2)) / 2f).roundToInt().coerceIn(1, edge)
+        val (documentWidth, documentHeight) = from.documentSize()
+        val w = documentWidth.roundToInt().coerceIn(1, edge)
+        val h = documentHeight.roundToInt().coerceIn(1, edge)
         val to = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
         val transform = Matrix()
         if (!transform.setPolyToPoly(from, 0, to, 0, 4)) return this
@@ -201,10 +229,19 @@ internal object PageImages {
         return replaceWith(result)
     }
 
-    private fun Bitmap.cropTo(region: Crop): Bitmap {
-        if (region == Crop.Full) return this
-        val area = region.pixelBounds(width, height)
-        return replaceWith(Bitmap.createBitmap(this, area.left, area.top, area.width(), area.height()))
+    private fun PageQuad.pointsIn(frame: Crop, width: Int, height: Int): FloatArray {
+        val points = corners
+        val widthScale = (width - 1) / (frame.right - frame.left)
+        val heightScale = (height - 1) / (frame.bottom - frame.top)
+        return FloatArray(8) { index ->
+            val corner = points[index / 2]
+            if (index % 2 == 0) (corner.x - frame.left) * widthScale else (corner.y - frame.top) * heightScale
+        }
+    }
+
+    private fun FloatArray.documentSize(): Pair<Float, Float> {
+        fun distance(a: Int, b: Int) = hypot(this[a * 2] - this[b * 2], this[a * 2 + 1] - this[b * 2 + 1])
+        return (distance(0, 1) + distance(3, 2)) / 2f to (distance(0, 3) + distance(1, 2)) / 2f
     }
 
     fun filterMatrix(bitmap: Bitmap, filter: PageFilter, tones: ToneAdjustments): FloatArray? {
