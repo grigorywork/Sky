@@ -95,7 +95,8 @@ internal class CameraPreview(
 
     fun analysisFrame(): Bitmap? {
         if (!running || !isAvailable || width <= 0 || height <= 0) return null
-        val scale = 152f / maxOf(width, height)
+        // Keep enough pixels across the sheet even in a narrow portrait preview.
+        val scale = 224f / maxOf(width, height)
         return getBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
     }
 
