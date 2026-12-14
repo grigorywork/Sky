@@ -229,11 +229,11 @@ internal fun CaptureScreen(
                         checked = torch,
                         onCheckedChange = { preview?.setTorch(it) },
                         enabled = cameraReady,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = "Подсветка" },
                     ) {
                         Icon(
                             painterResource(R.drawable.ic_torch),
-                            if (torch) "Выключить подсветку" else "Подсветка",
+                            null,
                             Modifier.size(24.dp),
                         )
                     }
