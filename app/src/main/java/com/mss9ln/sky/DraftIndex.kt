@@ -11,9 +11,12 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
+internal const val DRAFT_INDEX = "pages.json"
+internal const val LEGACY_DRAFT_INDEX = "pages.json.bak"
+
 internal class DraftIndex(private val directory: File, private val sources: File) {
-    private val current = File(directory, "pages.json").toPath()
-    private val legacy = File(directory, "pages.json.bak").toPath()
+    private val current = File(directory, DRAFT_INDEX).toPath()
+    private val legacy = File(directory, LEGACY_DRAFT_INDEX).toPath()
 
     fun load(decode: (ByteArray) -> List<Page>): List<Page> {
         val previous = try {

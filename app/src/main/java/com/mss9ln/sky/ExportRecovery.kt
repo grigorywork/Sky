@@ -14,6 +14,7 @@ internal class ExportRecovery(application: Application) {
     private val settings = application.getSharedPreferences("pending-export", 0)
     private val resolver = application.contentResolver
     val payload = File(application.noBackupFilesDir, "pending-export/document")
+    private var finishing: PendingFileExport? = null
 
     fun pending(): PendingFileExport? {
         val uri = settings.getString("uri", null)?.let(Uri::parse) ?: return null
@@ -27,11 +28,17 @@ internal class ExportRecovery(application: Application) {
             putBoolean("numbered", settings.getBoolean("numbered", false))
             putString("draft", settings.getString("draft", null))
         })?.takeUnless { it.intoFolder } ?: return null
-        return PendingFileExport(uri, request, settings.getInt("release", 0))
+        val export = PendingFileExport(uri, request, settings.getInt("release", 0))
+        if (settings.getBoolean(FINISHED, false)) {
+            finish(export)
+            return null
+        }
+        return export
     }
 
     fun begin(uri: Uri, request: ExportRequest): PendingFileExport? {
         require(!request.intoFolder && uri.scheme == ContentResolver.SCHEME_CONTENT)
+        if (!clearFinished()) return null
         val directory = requireNotNull(payload.parentFile)
         directory.mkdirs()
         if (!directory.isDirectory) return null
@@ -66,13 +73,22 @@ internal class ExportRecovery(application: Application) {
         return null
     }
 
-    @SuppressLint("ApplySharedPref")
     fun finish(export: PendingFileExport) {
+        finishing = export
+        clearFinished()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    private fun clearFinished(): Boolean {
+        val export = finishing ?: return true
+        // The on-disk journal must show completion before its data or URI permission is released.
+        if (!settings.edit().putBoolean(FINISHED, true).commit()) return false
         release(export.uri, export.releaseFlags)
-        // Clear the journal on disk before removing its payload.
-        settings.edit().clear().commit()
-        payload.delete()
+        if (payload.exists() && !payload.delete()) return false
         cleanStaging()
+        settings.edit().clear().commit()
+        finishing = null
+        return true
     }
 
     private fun cleanStaging() {
@@ -84,6 +100,7 @@ internal class ExportRecovery(application: Application) {
     }
 
     private companion object {
+        const val FINISHED = "finished"
         const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
         const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     }
