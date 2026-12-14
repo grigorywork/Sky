@@ -1,7 +1,6 @@
 package com.mss9ln.sky
 
 import android.Manifest
-import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -192,18 +191,19 @@ internal fun CaptureScreen(
                     val reviewMotion = object : MotionDurationScale {
                         override val scaleFactor = systemScale.coerceIn(0f, 1f)
                     }
-                    val start = SystemClock.uptimeMillis()
-                    withTimeoutOrNull(REVIEW_LENGTH_MS) {
+                    withContext(reviewMotion) {
                         if (reviewMotion.scaleFactor == 0f) {
                             reveal.snapTo(1f)
-                        } else withContext(reviewMotion) {
+                            delay(REVIEW_LENGTH_MS)
+                        } else {
                             reveal.animateTo(1f, tween(120))
-                            val elapsed = SystemClock.uptimeMillis() - start
                             val exit = (REVIEW_EXIT_MS * reviewMotion.scaleFactor).toLong()
-                            delay((REVIEW_LENGTH_MS - elapsed - exit).coerceAtLeast(0))
-                            reveal.animateTo(0f, tween(REVIEW_EXIT_MS))
+                            withTimeoutOrNull(REVIEW_LENGTH_MS) {
+                                delay(REVIEW_LENGTH_MS - exit)
+                                reveal.animateTo(0f, tween(REVIEW_EXIT_MS))
+                                awaitCancellation()
+                            }
                         }
-                        awaitCancellation()
                     }
                 }
                 model.finishCaptureReview(review.page.id)
