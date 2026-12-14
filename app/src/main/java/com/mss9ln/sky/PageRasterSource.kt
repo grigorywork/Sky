@@ -64,10 +64,7 @@ internal object PageRasterSource {
         if (!area.intersect(raw)) throw IOException("Фото не открывается")
         val size = rasterSize(area.width().toDouble(), area.height().toDouble(), targetEdge, allowUpscale = false)
         if (jpeg || options.outMimeType == "image/png" || options.outMimeType == "image/webp") {
-            RegionRaster.decode(file, area, size, jpeg, checkpoint)?.let { bitmap ->
-                bitmap.density = Bitmap.DENSITY_NONE
-                return bitmap.transformRaster(transform)
-            }
+            RegionRaster.decode(file, area, size, transform, jpeg, checkpoint)?.let { return it }
         }
 
         val scale = max(size.width, size.height).toDouble() / max(area.width(), area.height())
@@ -97,9 +94,6 @@ internal object PageRasterSource {
         val bitmap = BitmapFactory.decodeFile(file.path, options) ?: throw IOException("Фото не открывается")
         return bitmap.fitRaster(edge)
     }
-
-    private fun Bitmap.transformRaster(transform: Matrix): Bitmap =
-        if (transform.isIdentity) this else replaceWith(Bitmap.createBitmap(this, 0, 0, width, height, transform, true))
 
     private fun photoTransform(file: File, turns: Int): Matrix {
         val orientation = try {
@@ -202,6 +196,9 @@ private fun rasterSize(width: Double, height: Double, edge: Int, allowUpscale: B
     val ratio = if (allowUpscale) scale else minOf(1.0, scale)
     return Size((width * ratio).roundToInt().coerceAtLeast(1), (height * ratio).roundToInt().coerceAtLeast(1))
 }
+
+internal fun Bitmap.transformRaster(transform: Matrix): Bitmap =
+    if (transform.isIdentity) this else replaceWith(Bitmap.createBitmap(this, 0, 0, width, height, transform, true))
 
 internal fun Bitmap.fitRaster(edge: Int): Bitmap {
     density = Bitmap.DENSITY_NONE

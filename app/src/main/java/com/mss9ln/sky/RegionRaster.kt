@@ -4,12 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Size
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToInt
 
 internal const val MAX_RASTER_PIXELS = 8_000_000L
 
@@ -17,7 +19,14 @@ internal object RegionRaster {
     private const val FILTER_ROWS = 2
 
     @Suppress("DEPRECATION")
-    fun decode(file: File, area: Rect, size: Size, jpeg: Boolean, checkpoint: () -> Unit): Bitmap? {
+    fun decode(
+        file: File,
+        area: Rect,
+        size: Size,
+        transform: Matrix,
+        jpeg: Boolean,
+        checkpoint: () -> Unit,
+    ): Bitmap? {
         val edge = maxOf(size.width, size.height)
         val longest = maxOf(area.width(), area.height())
         val shortest = minOf(area.width(), area.height())
@@ -34,9 +43,11 @@ internal object RegionRaster {
         return try {
             val decoder = BitmapRegionDecoder.newInstance(file.path, false) ?: return null
             try {
-                if (needsStrips) decoder.decodeStrips(area, size, sampledWidth, options, checkpoint)
+                if (needsStrips) decoder.decodeStrips(area, size, transform, sampledWidth, options, checkpoint)
                 else decoder.decodeRegion(area, options)?.let { bitmap ->
                     bitmap.replaceWith(Bitmap.createScaledBitmap(bitmap, size.width, size.height, true))
+                        .apply { density = Bitmap.DENSITY_NONE }
+                        .transformRaster(transform)
                 }
             } finally {
                 decoder.recycle()
@@ -51,6 +62,7 @@ internal object RegionRaster {
     private fun BitmapRegionDecoder.decodeStrips(
         area: Rect,
         size: Size,
+        transform: Matrix,
         sampledWidth: Int,
         options: BitmapFactory.Options,
         checkpoint: () -> Unit,
@@ -59,9 +71,13 @@ internal object RegionRaster {
         val rows = area.height() / sample
         // The extra row leaves room for an uneven last sample at the bottom of the source.
         val stripRows = (MAX_RASTER_PIXELS / sampledWidth).toInt() - 2 * FILTER_ROWS - 1
-        val result = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+        val upright = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat()).apply { transform.mapRect(this) }
+        val result = Bitmap.createBitmap(upright.width().roundToInt(), upright.height().roundToInt(), Bitmap.Config.ARGB_8888)
+        result.density = Bitmap.DENSITY_NONE
         result.setHasAlpha(false)
-        val canvas = Canvas(result)
+        // Draw the strips directly into the export orientation.
+        val placement = Matrix(transform).apply { postTranslate(-upright.left, -upright.top) }
+        val canvas = Canvas(result).apply { concat(placement) }
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         val scale = size.height.toFloat() / rows
         try {
