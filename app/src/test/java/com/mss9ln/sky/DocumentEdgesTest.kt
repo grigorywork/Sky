@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -62,7 +63,7 @@ class DocumentEdgesTest {
         assertTrue(gate.ready(sample))
         gate.noteCapture()
         repeat(5) { assertFalse(gate.ready(sample)) }
-        val blank = sample.copy(outline = null)
+        val blank = CaptureSample.from(IntArray(width * height), width, height)
         repeat(3) { assertFalse(gate.ready(blank)) }
         assertFalse(gate.ready(sample))
         assertFalse(gate.ready(sample))
@@ -96,6 +97,40 @@ class DocumentEdgesTest {
         val revision = frame(revised = true)
         repeat(2) { assertFalse(gate.ready(revision)) }
         assertTrue(gate.ready(revision))
+    }
+
+    @Test
+    fun autoCaptureDoesNotRepeatAPrintedSheetWithSubpixelMovement() {
+        val frameWidth = 160
+        val frameHeight = 224
+        fun frame(motion: Double): CaptureSample {
+            val light = IntArray(frameWidth * frameHeight) { index ->
+                val x = index % frameWidth - motion
+                val y = index / frameWidth - motion * .35
+                val u = (x - (frameWidth * .20 + y * .038)) / (frameWidth * .63)
+                val v = (y - (32 + x * .038)) / 169
+                val row = floor(v * 16).toInt()
+                val line = v * 16 - row in .10..(.25 + (row * 10 % 7) * .047)
+                val printed = line && row in 0..15 && u in .09..(.52 + (row * 17 + 310) % 37 * .01) &&
+                    (u * 19 + (row * 11 % 13) * .069) % 1.0 > .27
+                val tone = when {
+                    u !in 0.0..1.0 || v !in 0.0..1.0 -> 49
+                    printed -> 47 + (u * 20).roundToInt()
+                    else -> 219 + (v * 25).roundToInt()
+                }
+                tone + (index * 17 + index / frameWidth * 19) % 7
+            }
+            return CaptureSample.from(light, frameWidth, frameHeight).also { checkNotNull(it.outline) }
+        }
+
+        val gate = AutoCaptureGate()
+        val original = frame(0.0)
+        repeat(2) { assertFalse(gate.ready(original)) }
+        assertTrue(gate.ready(original))
+        gate.noteCapture()
+
+        val moved = frame(3.2)
+        repeat(5) { assertFalse(gate.ready(moved)) }
     }
 
     @Test

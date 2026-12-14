@@ -5,9 +5,17 @@ import kotlin.math.roundToInt
 
 private const val CONTENT_PATCHES = 12
 private const val SAMPLES_PER_SIDE = 4
+private const val PAGE_GRID_SIDE = CONTENT_PATCHES * SAMPLES_PER_SIDE
 private const val DOCUMENT_INSET = .035f
+private const val MATCH_RADIUS = 2
+private const val MATCH_TOLERANCE = 36
 
-internal data class CaptureSample(val outline: PageQuad?, val tones: IntArray, private val contrast: IntArray) {
+internal class CaptureSample private constructor(
+    val outline: PageQuad?,
+    val tones: IntArray,
+    private val contrast: IntArray,
+    private val pageLight: IntArray,
+) {
     fun isStableSince(previous: CaptureSample): Boolean {
         val own = outline ?: return false
         val other = previous.outline ?: return false
@@ -19,9 +27,12 @@ internal data class CaptureSample(val outline: PageQuad?, val tones: IntArray, p
         var changed = 0
         for (index in contrast.indices) {
             val difference = abs(contrast[index] - other.contrast[index])
-            if (difference >= 80) return false
             if (difference > 30) changed++
-            if (changed >= 3) return false
+            if (difference >= 80 || changed >= 3) {
+                val offset = medianExposureDifference(pageLight, other.pageLight)
+                return !hasUnmatchedContent(pageLight, other.pageLight, offset) &&
+                    !hasUnmatchedContent(other.pageLight, pageLight, -offset)
+            }
         }
         return true
     }
@@ -34,37 +45,85 @@ internal data class CaptureSample(val outline: PageQuad?, val tones: IntArray, p
                 val y = ((2 * (index / 8) + 1) * height / 16).coerceAtMost(height - 1)
                 light[y * width + x]
             }
-            val contrast = if (outline == null) IntArray(0) else pageContrast(light, width, height, outline)
-            return CaptureSample(outline, tones, contrast)
+            if (outline == null) return CaptureSample(null, tones, IntArray(0), IntArray(0))
+            val pageLight = samplePage(light, width, height, outline)
+            return CaptureSample(outline, tones, pageContrast(pageLight), pageLight)
         }
     }
 }
 
-private fun pageContrast(light: IntArray, width: Int, height: Int, outline: PageQuad): IntArray {
-    val samples = IntArray(SAMPLES_PER_SIDE * SAMPLES_PER_SIDE)
+private fun samplePage(light: IntArray, width: Int, height: Int, outline: PageQuad): IntArray {
     val span = 1f - 2f * DOCUMENT_INSET
-    val step = span / (CONTENT_PATCHES * SAMPLES_PER_SIDE)
+    val step = span / PAGE_GRID_SIDE
     val (topLeft, topRight, bottomRight, bottomLeft) = outline
+    return IntArray(PAGE_GRID_SIDE * PAGE_GRID_SIDE) { index ->
+        val u = DOCUMENT_INSET + (index % PAGE_GRID_SIDE + .5f) * step
+        val v = DOCUMENT_INSET + (index / PAGE_GRID_SIDE + .5f) * step
+        val x = mix(mix(topLeft.x, topRight.x, u), mix(bottomLeft.x, bottomRight.x, u), v) * (width - 1)
+        val y = mix(mix(topLeft.y, topRight.y, u), mix(bottomLeft.y, bottomRight.y, u), v) * (height - 1)
+        val left = x.toInt()
+        val top = y.toInt()
+        val right = minOf(left + 1, width - 1)
+        val bottom = minOf(top + 1, height - 1)
+        val upper = mix(light[top * width + left].toFloat(), light[top * width + right].toFloat(), x - left)
+        val lower = mix(light[bottom * width + left].toFloat(), light[bottom * width + right].toFloat(), x - left)
+        mix(upper, lower, y - top).roundToInt()
+    }
+}
+
+private fun pageContrast(pageLight: IntArray): IntArray {
+    val samples = IntArray(SAMPLES_PER_SIDE * SAMPLES_PER_SIDE)
     return IntArray(CONTENT_PATCHES * CONTENT_PATCHES) { patch ->
         val startX = (patch % CONTENT_PATCHES) * SAMPLES_PER_SIDE
         val startY = (patch / CONTENT_PATCHES) * SAMPLES_PER_SIDE
         for (index in samples.indices) {
-            val u = DOCUMENT_INSET + (startX + index % SAMPLES_PER_SIDE + .5f) * step
-            val v = DOCUMENT_INSET + (startY + index / SAMPLES_PER_SIDE + .5f) * step
-            val x = mix(mix(topLeft.x, topRight.x, u), mix(bottomLeft.x, bottomRight.x, u), v) * (width - 1)
-            val y = mix(mix(topLeft.y, topRight.y, u), mix(bottomLeft.y, bottomRight.y, u), v) * (height - 1)
-            val left = x.toInt()
-            val top = y.toInt()
-            val right = minOf(left + 1, width - 1)
-            val bottom = minOf(top + 1, height - 1)
-            val upper = mix(light[top * width + left].toFloat(), light[top * width + right].toFloat(), x - left)
-            val lower = mix(light[bottom * width + left].toFloat(), light[bottom * width + right].toFloat(), x - left)
-            samples[index] = mix(upper, lower, y - top).roundToInt()
+            val x = startX + index % SAMPLES_PER_SIDE
+            val y = startY + index / SAMPLES_PER_SIDE
+            samples[index] = pageLight[y * PAGE_GRID_SIDE + x]
         }
         // Ignore the extremes of each patch so a shadow or small movement does not dominate it.
         samples.sort()
         samples[samples.lastIndex - 2] - samples[2]
     }
+}
+
+private fun medianExposureDifference(reference: IntArray, current: IntArray): Int {
+    val counts = IntArray(511)
+    for (index in reference.indices) counts[current[index] - reference[index] + 255]++
+    var seen = 0
+    for (index in counts.indices) {
+        seen += counts[index]
+        if (seen > reference.size / 2) return index - 255
+    }
+    return 0
+}
+
+private fun hasUnmatchedContent(reference: IntArray, current: IntArray, exposureOffset: Int): Boolean {
+    var unmatched = 0
+    var strongDifference = 0
+    for (index in reference.indices) {
+        val expected = reference[index] + exposureOffset
+        var difference = abs(expected - current[index])
+        if (difference <= MATCH_TOLERANCE) continue
+        val x = index % PAGE_GRID_SIDE
+        val y = index / PAGE_GRID_SIDE
+        val left = (x - MATCH_RADIUS).coerceAtLeast(0)
+        val right = (x + MATCH_RADIUS).coerceAtMost(PAGE_GRID_SIDE - 1)
+        val top = (y - MATCH_RADIUS).coerceAtLeast(0)
+        val bottom = (y + MATCH_RADIUS).coerceAtMost(PAGE_GRID_SIDE - 1)
+        // A slightly different outline can shift strokes by a few normalized samples.
+        search@ for (row in top..bottom) {
+            for (column in left..right) {
+                difference = minOf(difference, abs(expected - current[row * PAGE_GRID_SIDE + column]))
+                if (difference <= MATCH_TOLERANCE) break@search
+            }
+        }
+        if (difference <= MATCH_TOLERANCE) continue
+        unmatched++
+        strongDifference += (difference - 55).coerceAtLeast(0)
+        if (unmatched >= 18 || strongDifference >= 110) return true
+    }
+    return false
 }
 
 private fun mix(start: Float, end: Float, fraction: Float) = start + (end - start) * fraction
