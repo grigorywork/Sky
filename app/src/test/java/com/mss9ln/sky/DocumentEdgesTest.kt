@@ -70,6 +70,35 @@ class DocumentEdgesTest {
     }
 
     @Test
+    fun autoCaptureIgnoresMovementButRecognizesASmallPrintedRevision() {
+        fun frame(shift: Int = 0, exposure: Int = 0, revised: Boolean = false): CaptureSample {
+            val light = IntArray(width * height) { index ->
+                val x = index % width - shift
+                val y = index / width - shift
+                val ink = (x in 23..49 || revised && x in 83..90 && y in 99..107) &&
+                    y in 22..111 && y % 15 in 2..6 && x % 5 != 0
+                val value = when {
+                    x !in 12..100 || y !in 9..144 -> 45
+                    ink -> 55
+                    else -> 235
+                }
+                value + exposure
+            }
+            return CaptureSample.from(light, width, height)
+        }
+        val gate = AutoCaptureGate()
+        val original = frame()
+        repeat(2) { assertFalse(gate.ready(original)) }
+        assertTrue(gate.ready(original))
+        gate.noteCapture()
+        val moved = frame(shift = 1, exposure = 3)
+        repeat(5) { assertFalse(gate.ready(moved)) }
+        val revision = frame(revised = true)
+        repeat(2) { assertFalse(gate.ready(revision)) }
+        assertTrue(gate.ready(revision))
+    }
+
+    @Test
     fun failedCaptureAllowsTheSamePageAfterItIsStableAgain() {
         val frame = CaptureSample.from(sample(inverted = false), width, height)
         val gate = AutoCaptureGate()

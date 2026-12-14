@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import android.Manifest
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -53,6 +54,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -79,9 +81,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val REVIEW_LENGTH_MS = 2_000L
+private const val REVIEW_EXIT_MS = 150
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -181,9 +188,23 @@ internal fun CaptureScreen(
             LaunchedEffect(review.page.id, result) {
                 if (result == null) return@LaunchedEffect
                 if (bitmap != null) {
-                    reveal.animateTo(1f, tween(120))
-                    delay(1_750)
-                    reveal.animateTo(0f, tween(150))
+                    val systemScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+                    val reviewMotion = object : MotionDurationScale {
+                        override val scaleFactor = systemScale.coerceIn(0f, 1f)
+                    }
+                    val start = SystemClock.uptimeMillis()
+                    withTimeoutOrNull(REVIEW_LENGTH_MS) {
+                        if (reviewMotion.scaleFactor == 0f) {
+                            reveal.snapTo(1f)
+                        } else withContext(reviewMotion) {
+                            reveal.animateTo(1f, tween(120))
+                            val elapsed = SystemClock.uptimeMillis() - start
+                            val exit = (REVIEW_EXIT_MS * reviewMotion.scaleFactor).toLong()
+                            delay((REVIEW_LENGTH_MS - elapsed - exit).coerceAtLeast(0))
+                            reveal.animateTo(0f, tween(REVIEW_EXIT_MS))
+                        }
+                        awaitCancellation()
+                    }
                 }
                 model.finishCaptureReview(review.page.id)
             }

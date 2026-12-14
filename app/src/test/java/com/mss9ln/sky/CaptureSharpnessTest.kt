@@ -3,6 +3,7 @@ package com.mss9ln.sky
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class CaptureSharpnessTest {
     @Test
@@ -25,7 +26,13 @@ class CaptureSharpnessTest {
             }
             sum / 49
         }
+        val directional = IntArray(sharp.size) { offset ->
+            val x = offset % width
+            val row = offset / width * width
+            (x - 3..x + 3).sumOf { column -> sharp[row + column.coerceIn(0, width - 1)] } / 7
+        }
         assertFalse(hasSoftDocumentEdges(sharp, width, height))
+        assertTrue(hasSoftDocumentEdges(directional, width, height))
         assertTrue(hasSoftDocumentEdges(soft, width, height))
     }
 
@@ -34,7 +41,12 @@ class CaptureSharpnessTest {
         val width = 168
         val height = 192
         val shadow = IntArray(width * height) { 210 - it % width / 4 }
+        val fold = IntArray(width * height) { index ->
+            val x = index % width
+            232 - (28 - abs(x - width / 2) * 2).coerceAtLeast(0) * 4
+        }
         assertFalse(hasSoftDocumentEdges(shadow, width, height))
+        assertFalse(hasSoftDocumentEdges(fold, width, height))
         assertFalse(hasSoftDocumentEdges(IntArray(9) { 170 }, 3, 3))
     }
 }
