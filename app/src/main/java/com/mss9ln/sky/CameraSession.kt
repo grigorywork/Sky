@@ -119,12 +119,19 @@ internal class CameraPreview(
         configureTransform()
         val owner = WeakReference(this)
         lateinit var next: CameraSession
+        var streamReady = false
         fun currentView() = owner.get()?.takeIf { it.worker === next }
         next = CameraSession(
             context.applicationContext as Application, lens, texture,
             onReady = { ready ->
                 currentView()?.let { view ->
-                    if (ready) view.retries = 0
+                    if (ready) {
+                        if (!streamReady) {
+                            streamReady = true
+                            view.onTorch(false)
+                        }
+                        view.retries = 0
+                    }
                     view.onReady(ready)
                 }
             },
