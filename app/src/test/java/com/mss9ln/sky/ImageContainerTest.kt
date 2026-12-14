@@ -22,6 +22,16 @@ class ImageContainerTest {
     }
 
     @Test
+    fun baselineJpegRejectsAnEndMarkerBeforeTheLastBlock() {
+        val jpeg = decode(TWO_JPEG_BLOCKS)
+        assertTrue(complete(jpeg, "image/jpeg"))
+        // The last entropy byte is two four-bit blocks. Replace the second block with padding.
+        val beforeEndMarker = jpeg.size - 3
+        jpeg[beforeEndMarker] = 0x0f
+        assertFalse(complete(jpeg, "image/jpeg"))
+    }
+
+    @Test
     fun pngChecksThePixelChunkChecksum() {
         val png = decode(PNG)
         assertTrue(complete(png, "image/png"))
@@ -70,6 +80,8 @@ class ImageContainerTest {
         ImageContainer.complete(temporary.newFile().apply { writeBytes(bytes) }, mime)
 
     private companion object {
+        const val TWO_JPEG_BLOCKS = "/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB" +
+            "AQH/wAALCAAIABABAREA/8QAJgAAAQAAAAAAAAAAAAAAAAAAABAAAQAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwAA/9k="
         const val JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP////////////////////////////////////////////////////////////" +
             "//////////////////////////wAALCAABAAEBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA" +
             "AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3OD" +

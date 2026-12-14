@@ -26,6 +26,7 @@ import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
 import java.io.File
+import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -136,6 +137,7 @@ internal class CameraPreview(
             onStopped = { shouldReconnect ->
                 currentView()?.let { view ->
                     view.worker = null
+                    view.onTorch(false)
                     if (shouldReconnect) view.scheduleReconnect()
                 }
             },
@@ -555,6 +557,7 @@ private class CameraSession(
                 val photo = File.createTempFile("sky-capture-", ".jpg", application.cacheDir)
                 try {
                     image.writeCameraJpeg(photo, captureOrientation)
+                    if (!ImageContainer.complete(photo, "image/jpeg")) throw IOException("JPEG записан не полностью")
                     clearCapture()
                     main.post {
                         if (closed.get()) photo.delete()
