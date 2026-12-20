@@ -79,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -520,13 +521,16 @@ private fun ImageExportDialog(multiplePages: Boolean, onDismiss: () -> Unit, onS
     val formats = listOf(ExportFormat.PNG, ExportFormat.JPEG)
     var format by rememberSaveable { mutableStateOf(ExportFormat.PNG) }
     var all by rememberSaveable { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val fontScale = LocalDensity.current.fontScale
+    val compactTitle = configuration.screenWidthDp < 320 * fontScale || configuration.screenHeightDp < 360 * fontScale
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Экспорт изображений") },
+        title = { Text(if (compactTitle) "Экспорт" else "Экспорт изображений") },
         text = {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val singleColumn = maxWidth.value / LocalDensity.current.fontScale < 190f
+                val singleColumn = maxWidth.value / fontScale < 190f
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     ExportChoices("Формат", formats.map(ExportFormat::label), formats.indexOf(format)) { format = formats[it] }
                     if (multiplePages) {
