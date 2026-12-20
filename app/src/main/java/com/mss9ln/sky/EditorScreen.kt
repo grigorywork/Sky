@@ -213,7 +213,13 @@ internal fun EditorScreen(
                         model, page, enabled, filterColumns, actionSpacing,
                         onPaper = { paperMenu = true }, onTones = { tonesOpen = true },
                     )
-                    PageStrip(model, enabled, selectedIndex)
+                    AnimatedVisibility(
+                        visible = multiplePages,
+                        enter = expandVertically(tween(190, easing = FastOutSlowInEasing)) + fadeIn(tween(150)),
+                        exit = shrinkVertically(tween(160)) + fadeOut(tween(110)),
+                    ) {
+                        PageStrip(model, enabled, selectedIndex)
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth(),
