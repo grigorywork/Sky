@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal object PageRasterSource {
     fun bounds(file: File) = BitmapFactory.Options().apply {
@@ -52,7 +53,8 @@ internal object PageRasterSource {
         val raw = Rect(0, 0, width, height)
         val frame = RectF(raw).apply { transform.mapRect(this) }
         val upright = crop.pixelBounds(frame.width().roundToInt(), frame.height().roundToInt())
-        val targetEdge = workingEdge?.invoke(upright.width(), upright.height()) ?: edge
+        val plannedEdge = workingEdge?.invoke(upright.width(), upright.height()) ?: edge
+        val targetEdge = boundedRasterEdge(upright.width().toDouble(), upright.height().toDouble(), plannedEdge)
         val pixels = width.toLong() * height
         val jpeg = options.outMimeType == "image/jpeg"
         if (crop == Crop.Full && jpeg && pixels <= MAX_CAPTURE_JPEG_PIXELS) {
@@ -201,9 +203,17 @@ internal object PageRasterSource {
 }
 
 private fun rasterSize(width: Double, height: Double, edge: Int, allowUpscale: Boolean): Size {
-    val scale = edge / max(width, height)
+    val scale = boundedRasterEdge(width, height, edge) / max(width, height)
     val ratio = if (allowUpscale) scale else minOf(1.0, scale)
     return Size((width * ratio).roundToInt().coerceAtLeast(1), (height * ratio).roundToInt().coerceAtLeast(1))
+}
+
+private fun boundedRasterEdge(width: Double, height: Double, edge: Int): Int {
+    val aspect = minOf(width, height) / max(width, height)
+    val limit = sqrt(MAX_RASTER_PIXELS / aspect).toInt()
+    val bounded = edge.coerceIn(1, limit.coerceAtLeast(1))
+    val other = (bounded * aspect).roundToInt().coerceAtLeast(1)
+    return minOf(bounded, (MAX_RASTER_PIXELS / other).toInt())
 }
 
 internal fun Bitmap.transformRaster(transform: Matrix): Bitmap =
