@@ -745,8 +745,8 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
                                     model.select(page.id)
                                 },
                                 onDragEnd = {
-                                    val movement = (offset / step).roundToInt()
-                                        .coerceIn(-currentPosition, (lastIndex - currentPosition).coerceAtLeast(0))
+                                    val draggedPages = (offset / step).roundToInt()
+                                    val movement = draggedPages.coerceIn(-currentPosition, (lastIndex - currentPosition).coerceAtLeast(0))
                                     settling = true
                                     offset -= movement * step
                                     move(movement)
