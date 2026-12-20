@@ -3,7 +3,6 @@ package com.mss9ln.sky
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.ContentResolver
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import java.io.File
@@ -45,16 +44,7 @@ internal class ExportRecovery(application: Application) {
         cleanStaging()
         if (payload.exists() && !payload.delete()) return null
 
-        val existing = resolver.persistedUriPermissions.firstOrNull { it.uri == uri }
-        val added = (if (existing?.isReadPermission == true) 0 else READ) or
-            (if (existing?.isWritePermission == true) 0 else WRITE)
-        try {
-            resolver.takePersistableUriPermission(uri, READ or WRITE)
-        } catch (_: SecurityException) {
-            return null
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
+        val added = resolver.retainExportAccess(uri) ?: return null
 
         val options = request.options
         val written = settings.edit().clear()
@@ -69,7 +59,7 @@ internal class ExportRecovery(application: Application) {
             .putInt("release", added)
             .commit()
         if (written) return PendingFileExport(uri, request, added)
-        release(uri, added)
+        resolver.releaseExportAccess(uri, added)
         return null
     }
 
@@ -83,7 +73,7 @@ internal class ExportRecovery(application: Application) {
         val export = finishing ?: return true
         // The on-disk journal must show completion before its data or URI permission is released.
         if (!settings.edit().putBoolean(FINISHED, true).commit()) return false
-        release(export.uri, export.releaseFlags)
+        resolver.releaseExportAccess(export.uri, export.releaseFlags)
         if (payload.exists() && !payload.delete()) return false
         cleanStaging()
         settings.edit().clear().commit()
@@ -95,13 +85,7 @@ internal class ExportRecovery(application: Application) {
         payload.parentFile?.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach(File::delete)
     }
 
-    private fun release(uri: Uri, flags: Int) {
-        if (flags != 0) runCatching { resolver.releasePersistableUriPermission(uri, flags) }
-    }
-
     private companion object {
         const val FINISHED = "finished"
-        const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     }
 }

@@ -169,6 +169,7 @@ internal class SkyViewModel(
     private val ocr = OfflineOcr(application)
     private var exporter = DocumentExporter(store, application.cacheDir, ocr)
     private val exportRecovery = ExportRecovery(application)
+    private val imageExportRecovery = ImageExportRecovery(application)
     val preferences = SkyPreferences(application)
 
     private var importQueue by mutableStateOf(ImportRequest.restoreQueue(savedState[IMPORT_REQUEST]))
@@ -218,6 +219,10 @@ internal class SkyViewModel(
             snapshotFlow { pendingUndo.takeIf { readyForImport } }.collect { change ->
                 if (change != null) restoreEdit(change)
             }
+        }
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) { imageExportRecovery.recover() }
+            if (removed && message == null) message = "Экспорт не завершён"
         }
         var interrupted: PendingFileExport? = null
         task("Черновик не открылся", onError = { failedLoad = true }, onSettled = {
@@ -659,7 +664,7 @@ internal class SkyViewModel(
                 val resolver = application.contentResolver
                 if (request.intoFolder) {
                     if (target.isEmpty()) throw IOException("Черновик недоступен")
-                    exporter.saveImages(resolver, uri, target, request.format, request.options.edge)
+                    exporter.saveImages(imageExportRecovery, uri, target, request.format, request.options.edge)
                 } else {
                     val entry = interrupted ?: if (target.isNotEmpty()) exportRecovery.begin(uri, request) else null
                     val payload = entry?.let { exportRecovery.payload }

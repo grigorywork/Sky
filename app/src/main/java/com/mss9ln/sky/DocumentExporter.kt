@@ -21,8 +21,6 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.Closeable
-import java.io.DataInputStream
-import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -64,7 +62,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             if (payload == null) {
                 withTemporaryFile { file ->
                     prepareFile(file, pages, request)
-                    copyToDestination(resolver, uri, file)
+                    resolver.writeExportBytes(uri, file)
                 }
             } else {
                 if (!payload.isFile) withTemporaryFile(requireNotNull(payload.parentFile)) { temporary ->
@@ -72,7 +70,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                     RandomAccessFile(temporary, "rw").use { it.fd.sync() }
                     Files.move(temporary.toPath(), payload.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
-                if (!resume || destinationNeedsCopy(resolver, uri, payload)) copyToDestination(resolver, uri, payload)
+                if (!resume || destinationNeedsCopy(resolver, uri, payload)) resolver.writeExportBytes(uri, payload)
             }
         } catch (error: Exception) {
             if (!resume) removeNewDocument(resolver, uri)
@@ -86,26 +84,14 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         else file.outputStream().use { writeImage(pages.single(), format, options.edge, it) }
     }
 
-    private fun copyToDestination(resolver: ContentResolver, uri: Uri, file: File) {
-        val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
-        output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
-    }
-
     private fun destinationNeedsCopy(resolver: ContentResolver, uri: Uri, file: File): Boolean {
         val target = resolver.openInputStream(uri) ?: throw IOException("Файл недоступен")
-        target.use { destination ->
-            DataInputStream(file.inputStream().buffered()).use { prepared ->
-                val existing = ByteArray(DEFAULT_BUFFER_SIZE)
-                val expected = ByteArray(existing.size)
-                while (true) {
-                    val count = destination.read(existing)
-                    if (count < 0) return prepared.read() >= 0
-                    try {
-                        prepared.readFully(expected, 0, count)
-                    } catch (_: EOFException) {
-                        throw ExportConflict()
-                    }
-                    for (index in 0 until count) if (existing[index] != expected[index]) throw ExportConflict()
+        return target.buffered().use { destination ->
+            file.inputStream().buffered().use { prepared ->
+                when (compareExportBytes(destination, prepared)) {
+                    ExportBytesMatch.COMPLETE -> false
+                    ExportBytesMatch.PREFIX -> true
+                    ExportBytesMatch.CHANGED -> throw ExportConflict()
                 }
             }
         }
@@ -115,23 +101,16 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         runCatching { DocumentsContract.deleteDocument(resolver, uri) }
     }
 
-    fun saveImages(resolver: ContentResolver, tree: Uri, pages: List<Page>, format: ExportFormat, edge: Int) {
+    fun saveImages(recovery: ImageExportRecovery, tree: Uri, pages: List<Page>, format: ExportFormat, edge: Int) {
         val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val created = mutableListOf<Uri>()
         val width = pages.size.toString().length.coerceAtLeast(2)
-        try {
-            pages.forEachIndexed { index, page ->
-                val number = (index + 1).toString().padStart(width, '0')
-                val name = "Sky_" + number + "." + format.extension
-                val file = DocumentsContract.createDocument(resolver, folder, format.mime, name)
-                    ?: throw IOException("Папка недоступна")
-                created.add(file)
-                val output = resolver.openOutputStream(file, "wt") ?: throw IOException("Файл недоступен")
-                output.use { writeImage(page, format, edge, it) }
+        recovery.recover()
+        pages.forEachIndexed { index, page ->
+            val number = (index + 1).toString().padStart(width, '0')
+            val name = "Sky_" + number + "." + format.extension
+            recovery.write(tree, folder, format.mime, name) { file ->
+                file.outputStream().use { writeImage(page, format, edge, it) }
             }
-        } catch (error: Exception) {
-            created.forEach { removeNewDocument(resolver, it) }
-            throw error
         }
     }
 
