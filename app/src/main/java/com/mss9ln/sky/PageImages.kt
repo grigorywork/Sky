@@ -50,9 +50,10 @@ internal object PageImages {
             { width, height -> neededEdge(width, height, edge, page, perspectiveFrame, if (rotateAtSource) 0 else page.turns) }
         } else null
         var bitmap = if (page.pdfIndex != null) {
-            val descriptor = if (pdfCache == null) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            else PdfPreviews.open(file, pdfCache, checkpoint)
-            PageRasterSource.renderPdf(descriptor, page.pdfIndex, edge, sourceCrop, sourceTurns, workingEdge)
+            val preview = pdfCache?.let { PdfPreviews.open(file, page.pdfIndex, it, checkpoint) }
+            val descriptor = preview?.descriptor ?: ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val index = preview?.pageIndex ?: page.pdfIndex
+            PageRasterSource.renderPdf(descriptor, index, edge, sourceCrop, sourceTurns, workingEdge)
         } else if (detailed) {
             PageRasterSource.readDetailedPhoto(file, edge, sourceCrop, sourceTurns, workingEdge, checkpoint)
         } else {

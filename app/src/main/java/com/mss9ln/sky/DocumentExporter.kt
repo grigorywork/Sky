@@ -6,13 +6,11 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
-import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFCloneUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
-import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
@@ -282,20 +280,11 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             val crop = page.cropBox
             val bounds = edit.paperSize?.points(crop.width > crop.height)
             val target = bounds?.let { PDRectangle(it.width, it.height) }
-            val content = PDPage(target ?: page.mediaBox).apply {
-                cropBox = target ?: crop
-                rotation = ((page.rotation + edit.turns * 90) % 360 + 360) % 360
-                if (target == null && page.userUnit != 1f) userUnit = page.userUnit
-                setContents(page.contentStreams.asSequence().toList())
-            }
-            val imported = output.importPage(content)
-            val copy = requireNotNull(cloner)
-            page.resources?.let { resources ->
-                imported.resources = PDResources(copy.cloneForNewDocument(resources) as COSDictionary)
-            }
-            page.cosObject.getDictionaryObject(COSName.GROUP)?.let { group ->
-                imported.cosObject.setItem(COSName.GROUP, copy.cloneForNewDocument(group))
-            }
+            val imported = importPdfContent(
+                output, page, requireNotNull(cloner), mediaBox = target ?: page.mediaBox,
+                cropBox = target ?: crop, rotation = Math.floorMod(page.rotation + edit.turns * 90, 360),
+                userUnit = if (target == null) page.userUnit else 1f,
+            )
             val fit = bounds?.fit(crop.width, crop.height)
             if (fit != null) {
                 PDPageContentStream(output, imported, PDPageContentStream.AppendMode.PREPEND, true).use { stream ->
