@@ -5,8 +5,8 @@ import kotlin.math.abs
 internal fun hasSoftDocumentEdges(light: IntArray, width: Int, height: Int): Boolean {
     val insetX = maxOf(3, width / 10)
     val insetY = maxOf(3, height / 10)
-    val strides = intArrayOf(1, width)
-    val directions = Array(2) { DirectionalEdges() }
+    val strides = intArrayOf(1, width, width + 1, width - 1)
+    val directions = Array(strides.size) { DirectionalEdges() }
     for (y in insetY until height - insetY step 2) {
         for (x in insetX until width - insetX step 2) {
             val center = y * width + x
@@ -38,7 +38,10 @@ internal fun hasSoftDocumentEdges(light: IntArray, width: Int, height: Int): Boo
     val sharp = horizontal.standard.sharp + vertical.standard.sharp
     val bothSoft = horizontal.support >= 64 && vertical.support >= 64 && count >= 96 && sharp * 5 < count
     // An isolated fold or shadow usually has no corresponding text edges along the other axis.
-    return bothSoft || (vertical.support >= 64 && horizontal.isSoft()) || (horizontal.support >= 64 && vertical.isSoft())
+    val diagonalSoft = horizontal.support >= 64 && vertical.support >= 64 &&
+        (directions[2].isSoft() || directions[3].isSoft())
+    return bothSoft || diagonalSoft || (vertical.support >= 64 && horizontal.isSoft()) ||
+        (horizontal.support >= 64 && vertical.isSoft())
 }
 
 private class DirectionalEdges {

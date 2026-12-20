@@ -265,18 +265,29 @@ internal object JpegContainer {
         }
 
         fun prefix(): Int {
-            fill(8)
-            return if (available < 8) -1 else bits ushr (available - 8)
+            if (available < 8) fill(8)
+            return if (available < 8) -1 else (bits ushr (available - 8)) and 255
         }
 
-        fun read(count: Int): Int {
-            if (count == 0) return 0
-            fill(count)
-            if (available < count) throw EOFException()
+        fun skipPeeked(count: Int) {
             available -= count
-            val value = bits ushr available
-            bits = bits and ((1 shl available) - 1)
-            return value
+        }
+
+        fun skip(count: Int) {
+            if (available < count) {
+                fill(count)
+                if (available < count) throw EOFException()
+            }
+            available -= count
+        }
+
+        fun readBit(): Int {
+            if (available == 0) {
+                fill(1)
+                if (available == 0) throw EOFException()
+            }
+            available--
+            return (bits ushr available) and 1
         }
 
         fun marker(): Int {
@@ -296,7 +307,7 @@ internal object JpegContainer {
         fun block(dc: HuffmanTable, ac: HuffmanTable) {
             val category = dc.symbol(this)
             if (category > 11) throw EOFException()
-            read(category)
+            skip(category)
             var coefficient = 1
             while (coefficient < 64) {
                 val symbol = ac.symbol(this)
@@ -305,7 +316,7 @@ internal object JpegContainer {
                 if (size > 10 || size == 0 && symbol != 0xf0) throw EOFException()
                 coefficient += (symbol shr 4) + 1
                 if (coefficient > 64) throw EOFException()
-                read(size)
+                skip(size)
             }
         }
     }
@@ -340,13 +351,13 @@ internal object JpegContainer {
             if (prefix >= 0) {
                 val packed = fast[prefix]
                 if (packed != 0) {
-                    input.read(packed shr 8)
+                    input.skipPeeked(packed shr 8)
                     return packed and 255
                 }
             }
             var code = 0
             for (length in maxima.indices) {
-                code = (code shl 1) or input.read(1)
+                code = (code shl 1) or input.readBit()
                 if (code <= maxima[length]) return values[code + offsets[length]].toInt() and 255
             }
             throw EOFException()
