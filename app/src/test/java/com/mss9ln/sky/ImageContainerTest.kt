@@ -1,6 +1,8 @@
 package com.mss9ln.sky
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +31,36 @@ class ImageContainerTest {
         val beforeEndMarker = jpeg.size - 3
         jpeg[beforeEndMarker] = 0x0f
         assertFalse(complete(jpeg, "image/jpeg"))
+    }
+
+    @Test
+    fun readsTheJpegFrameComponentsForPdfColorSpace() {
+        val grayscale = temporary.newFile().apply { writeBytes(decode(JPEG)) }
+        assertEquals(1, JpegContainer.components(grayscale))
+
+        val progressiveHeader = ByteArrayOutputStream().apply {
+            DataOutputStream(this).use { output ->
+                output.writeShort(0xffd8)
+                output.writeShort(0xffe1)
+                output.writeShort(6)
+                output.writeInt(0xffc00011.toInt())
+                output.writeShort(0xffc2)
+                output.writeShort(17)
+                output.writeByte(8)
+                output.writeShort(16)
+                output.writeShort(24)
+                output.writeByte(3)
+                for (component in 1..3) {
+                    output.writeByte(component)
+                    output.writeByte(0x11)
+                    output.writeByte(0)
+                }
+            }
+        }.toByteArray()
+        val rgb = temporary.newFile().apply { writeBytes(progressiveHeader) }
+        assertEquals(3, JpegContainer.components(rgb))
+        rgb.writeBytes(progressiveHeader.copyOf(progressiveHeader.size - 10))
+        assertNull(JpegContainer.components(rgb))
     }
 
     @Test
