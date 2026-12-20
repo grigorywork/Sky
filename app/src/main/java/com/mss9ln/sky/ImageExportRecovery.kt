@@ -11,7 +11,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
 
-/** Owns the staged bytes and Android permission for the one image currently being written. */
+/** Holds the destination permission for the batch and stages one output at a time. */
 internal class ImageExportRecovery(application: Application) {
     private val cache = application.cacheDir
     private val directory = File(application.noBackupFilesDir, "pending-image-export")
@@ -19,37 +19,45 @@ internal class ImageExportRecovery(application: Application) {
     private val resolver = application.contentResolver
 
     @Synchronized
-    fun write(tree: Uri, folder: Uri, mime: String, name: String, render: (File) -> Unit) {
-        val journalAvailable = !journal.contains("destination") && (directory.isDirectory || directory.mkdirs())
-        val payload = File.createTempFile(PREFIX, ".tmp", if (journalAvailable) directory else cache)
-        var releaseFlags: Int? = null
+    fun writeBatch(tree: Uri, format: ExportFormat, count: Int, render: (Int, File) -> Unit) {
+        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val width = count.toString().length.coerceAtLeast(2)
+        recover()
+        val durable = begin(tree)
+        try {
+            repeat(count) { index ->
+                val number = (index + 1).toString().padStart(width, '0')
+                write(folder, format.mime, "Sky_$number.${format.extension}", durable) { render(index, it) }
+            }
+        } finally {
+            if (durable) recover()
+        }
+    }
+
+    private fun write(folder: Uri, mime: String, name: String, durable: Boolean, render: (File) -> Unit) {
+        val payload = File.createTempFile(PREFIX, ".tmp", if (durable) directory else cache)
         var destination: Uri? = null
         var recorded = false
         try {
             render(payload)
-            if (journalAvailable) {
-                RandomAccessFile(payload, "rw").use { it.fd.sync() }
-                releaseFlags = resolver.retainExportAccess(tree)
-            }
+            if (durable) RandomAccessFile(payload, "rw").use { it.fd.sync() }
             val uri = DocumentsContract.createDocument(resolver, folder, mime, name)
                 ?: throw IOException("Папка недоступна")
             destination = uri
-            if (releaseFlags != null) {
-                recorded = record(PendingImage(tree, uri, payload, releaseFlags))
+            if (durable) {
+                recorded = recordImage(PendingImage(uri, payload))
+                if (!recorded) throw IOException("Журнал экспорта недоступен")
             }
             resolver.writeExportBytes(uri, payload)
             verifySize(uri, payload.length())
-            if (recorded) finish(PendingImage(tree, uri, payload, requireNotNull(releaseFlags)))
+            if (recorded) finishImage(payload)
         } catch (error: Exception) {
-            if (recorded) recover() else destination?.let { uri ->
+            if (!recorded) destination?.let { uri ->
                 runCatching { DocumentsContract.deleteDocument(resolver, uri) }
             }
             throw error
         } finally {
-            if (!recorded) {
-                releaseFlags?.let { resolver.releaseExportAccess(tree, it) }
-                payload.delete()
-            }
+            if (!recorded) payload.delete()
         }
     }
 
@@ -58,11 +66,12 @@ internal class ImageExportRecovery(application: Application) {
         val pending = pending()
         directory.listFiles().orEmpty().filter { it != pending?.payload && it.name.startsWith(PREFIX) }
             .forEach(File::delete)
-        if (pending == null) return false
+        val lease = lease() ?: return false
         try {
-            val removed = !journal.getBoolean(FINISHED, false) && pending.payload.isFile &&
+            val removed = pending != null && !journal.getBoolean(FINISHED, false) && pending.payload.isFile &&
                 isIncomplete(pending) && deleteIncomplete(pending.destination)
-            finish(pending)
+            if (pending != null) finishImage(pending.payload)
+            finishBatch(lease)
             return removed
         } catch (error: Exception) {
             Log.w("Sky", "Не удалось проверить прерванный экспорт", error)
@@ -108,38 +117,55 @@ internal class ImageExportRecovery(application: Application) {
         throw IOException("Изображение записано не полностью")
     }
 
-    private fun pending(): PendingImage? {
-        val tree = journal.getString("tree", null)?.let(Uri::parse) ?: return null
-        val destination = journal.getString("destination", null)?.let(Uri::parse) ?: return null
-        if (tree.scheme != ContentResolver.SCHEME_CONTENT || destination.scheme != ContentResolver.SCHEME_CONTENT) {
-            return null
-        }
-        val filename = journal.getString("payload", null) ?: return null
-        if (filename != File(filename).name || !filename.startsWith(PREFIX)) return null
-        return PendingImage(tree, destination, File(directory, filename), journal.getInt("release", 0))
-    }
-
     @SuppressLint("ApplySharedPref")
-    private fun record(pending: PendingImage): Boolean {
-        val saved = journal.edit().clear()
-            .putString("tree", pending.tree.toString())
-            .putString("destination", pending.destination.toString())
-            .putString("payload", pending.payload.name)
-            .putInt("release", pending.releaseFlags)
-            .commit()
-        if (!saved) journal.edit().clear().commit()
+    private fun begin(tree: Uri): Boolean {
+        if (journal.contains("tree") || (!directory.isDirectory && !directory.mkdirs())) return false
+        val release = resolver.retainExportAccess(tree) ?: return false
+        val saved = journal.edit().clear().putString("tree", tree.toString()).putInt("release", release).commit()
+        if (!saved) {
+            resolver.releaseExportAccess(tree, release)
+            journal.edit().clear().commit()
+        }
         return saved
     }
 
-    @SuppressLint("ApplySharedPref")
-    private fun finish(pending: PendingImage) {
-        if (!journal.edit().putBoolean(FINISHED, true).commit()) return
-        resolver.releaseExportAccess(pending.tree, pending.releaseFlags)
-        if (pending.payload.exists() && !pending.payload.delete()) return
-        journal.edit().clear().commit()
+    private fun lease(): ExportLease? {
+        val tree = journal.getString("tree", null)?.let(Uri::parse) ?: return null
+        if (tree.scheme != ContentResolver.SCHEME_CONTENT) return null
+        return ExportLease(tree, journal.getInt("release", 0))
     }
 
-    private data class PendingImage(val tree: Uri, val destination: Uri, val payload: File, val releaseFlags: Int)
+    private fun pending(): PendingImage? {
+        val destination = journal.getString("destination", null)?.let(Uri::parse) ?: return null
+        if (destination.scheme != ContentResolver.SCHEME_CONTENT) return null
+        val filename = journal.getString("payload", null) ?: return null
+        if (filename != File(filename).name || !filename.startsWith(PREFIX)) return null
+        return PendingImage(destination, File(directory, filename))
+    }
+
+    @SuppressLint("ApplySharedPref")
+    private fun recordImage(pending: PendingImage): Boolean = journal.edit()
+        .putString("destination", pending.destination.toString()).putString("payload", pending.payload.name)
+        .remove(FINISHED).commit()
+
+    @SuppressLint("ApplySharedPref")
+    private fun finishImage(payload: File) {
+        // A restart must keep the completed image if cleanup was interrupted.
+        if (!journal.edit().putBoolean(FINISHED, true).commit()) throw IOException("Журнал экспорта недоступен")
+        if (payload.exists() && !payload.delete()) throw IOException("Временный файл экспорта не удалён")
+        if (!journal.edit().remove("destination").remove("payload").remove(FINISHED).commit()) {
+            throw IOException("Не удалось закрыть журнал экспорта")
+        }
+    }
+
+    @SuppressLint("ApplySharedPref")
+    private fun finishBatch(lease: ExportLease) {
+        resolver.releaseExportAccess(lease.tree, lease.releaseFlags)
+        if (!journal.edit().clear().commit()) throw IOException("Не удалось закрыть журнал экспорта")
+    }
+
+    private data class ExportLease(val tree: Uri, val releaseFlags: Int)
+    private data class PendingImage(val destination: Uri, val payload: File)
 
     private companion object {
         const val PREFIX = "sky-export-image-"

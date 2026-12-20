@@ -101,15 +101,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     }
 
     fun saveImages(recovery: ImageExportRecovery, tree: Uri, pages: List<Page>, format: ExportFormat, edge: Int) {
-        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val width = pages.size.toString().length.coerceAtLeast(2)
-        recovery.recover()
-        pages.forEachIndexed { index, page ->
-            val number = (index + 1).toString().padStart(width, '0')
-            val name = "Sky_" + number + "." + format.extension
-            recovery.write(tree, folder, format.mime, name) { file ->
-                file.outputStream().use { writeImage(page, format, edge, it) }
-            }
+        recovery.writeBatch(tree, format, pages.size) { index, file ->
+            file.outputStream().use { writeImage(pages[index], format, edge, it) }
         }
     }
 
