@@ -15,6 +15,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
 import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -179,6 +180,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 .mapValues { (_, indexes) -> indexes.toSet() }
         } else emptyMap()
         PDDocument(scratchMemory()).use { output ->
+            val originalJpegs = PdfOriginalJpegs(output)
             var textLayer: TextLayer? = null
             try {
                 OriginalPdf(output, nativePages).use { original ->
@@ -196,7 +198,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                                 original.dimensions(source, page)
                             } else null
                             original.close()
-                            writeBitmapPage(output, page, options, inherited, layer, checkpoint)
+                            originalJpegs.write(source, page, options, layer, checkpoint)
+                                ?: writeBitmapPage(output, page, options, inherited, layer, checkpoint)
                         }
                         if (options.numbered) writePdfPageNumber(output, exported, index + 1)
                     }
@@ -402,8 +405,10 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         textLayer: TextLayer?,
         checkpoint: () -> Unit,
     ): PDPage {
+        val highQuality = options.edge >= HIGH_EXPORT_EDGE
+        val edge = if (highQuality && source.pdfIndex == null) HIGH_PHOTO_PDF_EDGE else options.edge
         val image = PageImages.render(
-            store.source(source), source, options.edge,
+            store.source(source), source, edge,
             applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint,
         )
         try {
@@ -411,10 +416,11 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             val fit = bounds.fit(image.width.toFloat(), image.height.toFloat())
             val page = PDPage(PDRectangle(bounds.width, bounds.height))
             output.addPage(page)
-            val quality = if (options.edge >= HIGH_EXPORT_EDGE) 0.95f else 0.9f
-            val jpeg = JPEGFactory.createFromImage(output, image, quality)
+            image.setHasAlpha(false)
+            val raster = if (highQuality) LosslessFactory.createFromImage(output, image)
+                else JPEGFactory.createFromImage(output, image, 0.9f)
             PDPageContentStream(output, page).use { stream ->
-                stream.drawImage(jpeg, fit.x, fit.y, image.width * fit.scale, image.height * fit.scale)
+                stream.drawImage(raster, fit.x, fit.y, image.width * fit.scale, image.height * fit.scale)
                 textLayer?.write(stream, image, fit)
             }
             return page
@@ -424,8 +430,17 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     }
 
     private fun writeImage(page: Page, format: ExportFormat, edge: Int, to: OutputStream) {
+        val source = store.source(page)
+        val mime = if (format == ExportFormat.JPEG) "image/jpeg" else "image/png"
+        if (edge >= HIGH_EXPORT_EDGE && page.pdfIndex == null && page.turns == 0 && !page.hasPixelEdits &&
+            page.crop == Crop.Full && page.region == Crop.Full && page.marks.isEmpty() &&
+            PageRasterSource.bounds(source).outMimeType == mime
+        ) {
+            source.inputStream().use { it.copyTo(to) }
+            return
+        }
         val bitmap = PageImages.render(
-            store.source(page), page, edge,
+            source, page, edge,
             applyFilter = true, whiteBackground = format == ExportFormat.JPEG,
             pdfCache = cacheDir,
         )
@@ -452,5 +467,6 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         const val SHARE_RETENTION_MS = 24 * 60 * 60 * 1000L
         const val LEGACY_CLOUD_CACHE = "cloud"
         const val EXPORT_TEMP = "sky-export-"
+        const val HIGH_PHOTO_PDF_EDGE = 3_120
     }
 }

@@ -22,6 +22,31 @@ internal object JpegContainer {
             checkImage(DataInputStream(stream), stream)
         }
 
+    fun components(file: File): Int? = try {
+        DataInputStream(file.inputStream().buffered(BUFFER_SIZE)).use { it.frameComponents() }
+    } catch (_: EOFException) {
+        null
+    }
+
+    private fun DataInputStream.frameComponents(): Int? {
+        if (readUnsignedShort() != 0xffd8) return null
+        while (true) {
+            val marker = marker()
+            if (marker == START_SCAN || marker == END_IMAGE || marker == START_IMAGE ||
+                marker in FIRST_RESTART..LAST_RESTART
+            ) return null
+            if (marker == 0x01) continue
+            val length = readUnsignedShort() - 2
+            if (length < 0) return null
+            if (marker in BASELINE..0xc2) {
+                if (length < 6 || readUnsignedByte() != 8) return null
+                skipFully(4)
+                return readUnsignedByte()
+            }
+            skipFully(length.toLong())
+        }
+    }
+
     private fun checkImage(input: DataInputStream, stream: PushbackInputStream): Boolean {
         if (input.readUnsignedShort() != 0xffd8) return false
         val frame = BaselineFrame()

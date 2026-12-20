@@ -12,8 +12,7 @@ internal object ImageContainer {
             "image/jpeg" -> JpegContainer.complete(file)
             "image/png" -> input(file).use(::png)
             "image/webp" -> input(file).use { webp(it, file.length()) }
-            "image/heif", "image/heic", "image/avif",
-            "image/heif-sequence", "image/heic-sequence", "image/avif-sequence" -> input(file).use { bytes ->
+            in ISO_IMAGES -> input(file).use { bytes ->
                 IsoImageBoxes().apply { read(bytes, file.length()) }.complete
             }
             else -> true
@@ -21,6 +20,8 @@ internal object ImageContainer {
     } catch (_: EOFException) {
         false
     }
+
+    fun isIsoImage(mime: String?): Boolean = mime in ISO_IMAGES
 
     private fun input(file: File) = DataInputStream(file.inputStream().buffered(BUFFER_SIZE))
 
@@ -116,6 +117,9 @@ internal object ImageContainer {
 
     private const val BUFFER_SIZE = 64 * 1024
     private const val UINT_MASK = 0xffffffffL
+    private val ISO_IMAGES = setOf(
+        "image/heif", "image/heic", "image/avif", "image/heif-sequence", "image/heic-sequence", "image/avif-sequence",
+    )
     private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 }
 

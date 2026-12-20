@@ -57,9 +57,10 @@ internal data class Page(
     val bookCurve: BookCurve? = null,
     val marks: List<PageMark> = emptyList(),
 ) {
-    val preservesPdf get() = pdfIndex != null && region == Crop.Full && crop == Crop.Full &&
-        perspective == null && filter == PageFilter.ORIGINAL &&
-        tones == ToneAdjustments.Neutral && spots.isEmpty() && bookCurve == null
+    val hasPixelEdits get() = perspective != null || filter != PageFilter.ORIGINAL ||
+        tones != ToneAdjustments.Neutral || spots.isNotEmpty() || bookCurve != null
+
+    val preservesPdf get() = pdfIndex != null && region == Crop.Full && crop == Crop.Full && !hasPixelEdits
 
     fun rotate() = copy(
         turns = (turns + 1) % 4,

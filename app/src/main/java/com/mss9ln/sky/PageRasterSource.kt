@@ -27,6 +27,15 @@ internal object PageRasterSource {
     fun readPhoto(file: File, edge: Int, turns: Int): Bitmap =
         decodePhoto(file, bounds(file), edge).transformRaster(photoTransform(file, turns))
 
+    fun canReadPreview(file: File, options: BitmapFactory.Options): Boolean = try {
+        decodePhoto(file, options, 480).recycle()
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
     fun readDetailedPhoto(
         file: File,
         edge: Int,
@@ -95,7 +104,7 @@ internal object PageRasterSource {
         return bitmap.fitRaster(edge)
     }
 
-    private fun photoTransform(file: File, turns: Int): Matrix {
+    fun photoTransform(file: File, turns: Int): Matrix {
         val orientation = try {
             ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         } catch (_: IOException) {
@@ -219,6 +228,19 @@ internal fun Crop.turned(turns: Int): Crop {
     var result = this
     repeat(Math.floorMod(turns, 4)) { result = result.rotateClockwise() }
     return result
+}
+
+internal fun Page.rasterCropAtSource(): Crop = region.turned(turns).part(crop)
+
+private fun Crop.part(crop: Crop): Crop {
+    if (crop == Crop.Full) return this
+    val width = right - left
+    val height = bottom - top
+    val x = (left + crop.left * width).coerceIn(left, Math.nextDown(right))
+    val y = (top + crop.top * height).coerceIn(top, Math.nextDown(bottom))
+    val endX = (left + crop.right * width).coerceIn(Math.nextUp(x), right)
+    val endY = (top + crop.bottom * height).coerceIn(Math.nextUp(y), bottom)
+    return Crop(x, y, endX, endY)
 }
 
 internal fun Crop.pixelBounds(width: Int, height: Int): Rect {

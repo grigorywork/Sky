@@ -18,7 +18,9 @@ import kotlin.math.sqrt
 internal object PageImages {
     fun isImage(file: File): Boolean {
         val bounds = PageRasterSource.bounds(file)
-        return bounds.outWidth > 0 && bounds.outHeight > 0 && ImageContainer.complete(file, bounds.outMimeType)
+        val type = bounds.outMimeType
+        return bounds.outWidth > 0 && bounds.outHeight > 0 && ImageContainer.complete(file, type) &&
+            (!ImageContainer.isIsoImage(type) || PageRasterSource.canReadPreview(file, bounds))
     }
 
     fun render(
@@ -38,7 +40,7 @@ internal object PageImages {
         val sourceTurns = if (rotateAtSource) page.turns else 0
         val sourceCrop = when {
             !detailed -> Crop.Full
-            directCrop -> page.region.turned(sourceTurns).part(page.crop)
+            directCrop -> page.rasterCropAtSource()
             page.region != Crop.Full -> page.region
             perspective != null && rotateAtSource -> perspective.boundingCrop()
             else -> Crop.Full
@@ -172,17 +174,6 @@ internal object PageImages {
         val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
         val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
         return hasSoftDocumentEdges(sampleLight(bitmap, width, height), width, height)
-    }
-
-    private fun Crop.part(crop: Crop): Crop {
-        if (crop == Crop.Full) return this
-        val width = right - left
-        val height = bottom - top
-        val x = (left + crop.left * width).coerceIn(left, Math.nextDown(right))
-        val y = (top + crop.top * height).coerceIn(top, Math.nextDown(bottom))
-        val endX = (left + crop.right * width).coerceIn(Math.nextUp(x), right)
-        val endY = (top + crop.bottom * height).coerceIn(Math.nextUp(y), bottom)
-        return Crop(x, y, endX, endY)
     }
 
     private fun neededEdge(width: Int, height: Int, edge: Int, page: Page, frame: Crop, laterTurns: Int): Int {
