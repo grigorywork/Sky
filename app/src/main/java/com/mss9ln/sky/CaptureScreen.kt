@@ -3,12 +3,17 @@ package com.mss9ln.sky
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -119,15 +124,16 @@ internal fun CaptureScreen(
     var modeMenu by remember { mutableStateOf(false) }
     var torch by remember(chosen?.id) { mutableStateOf(false) }
     var shotMode by remember { mutableStateOf(CaptureMode.PAGE) }
+    var shotPending by remember(chosen?.id) { mutableStateOf(false) }
     val mode = if (model.canSwitchCaptureMode) model.preferences.mode else CaptureMode.PAGE
     val book = mode == CaptureMode.BOOK
     val review = model.captureReview
-    val cameraReady = ready && !model.busy && review == null
+    val cameraReady = ready && !shotPending && !model.busy && review == null
     val gate = remember(chosen?.id, mode, model.preferences.autoShutter) { AutoCaptureGate() }
     val capture: () -> Unit = {
-        if (cameraReady) {
+        if (cameraReady && !shotPending && !lensSheet && !modeMenu) {
             shotMode = mode
-            preview?.capture()
+            shotPending = preview?.capture() == true
         }
     }
 
@@ -166,15 +172,22 @@ internal fun CaptureScreen(
                     onView = { preview = it },
                     onReady = {
                         ready = it
-                        if (it) error = null
+                        if (it) {
+                            shotPending = false
+                            error = null
+                        }
                     },
                     onError = { error = it },
                     onPhoto = { file ->
+                        shotPending = false
                         gate.noteCapture()
                         model.captured(file, shotMode)
                     },
                     onTorch = { torch = it },
-                    onCaptureFailed = gate::retry,
+                    onCaptureFailed = {
+                        shotPending = false
+                        gate.retry()
+                    },
                 )
             }
         }
@@ -259,7 +272,7 @@ internal fun CaptureScreen(
                         )
                     }
                 }
-                SkyAction(Icons.Filled.Settings, "Настройки", enabled = !model.busy && review == null) {
+                SkyAction(Icons.Filled.Settings, "Настройки", enabled = !shotPending && !model.busy && review == null) {
                     model.show(SkyScreen.SETTINGS)
                 }
             }
@@ -308,7 +321,7 @@ internal fun CaptureScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (available.size > 1) {
                         FilledTonalButton(
-                            onClick = { onLensSheet(true) }, enabled = !model.busy && review == null,
+                            onClick = { onLensSheet(true) }, enabled = !shotPending && !model.busy && review == null,
                             modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
                         ) {
                             Text(
@@ -360,9 +373,9 @@ internal fun CaptureScreen(
                 if (!model.cameraBack && review?.returnToEditor != true) {
                     Box(Modifier.align(Alignment.CenterStart)) {
                         if (compact) {
-                            SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !model.busy, onClick = onOpen)
+                            SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !shotPending && !model.busy, onClick = onOpen)
                         } else {
-                            FilledTonalButton(onClick = onOpen, enabled = !model.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            FilledTonalButton(onClick = onOpen, enabled = !shotPending && !model.busy, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text("Открыть")
                             }
                         }
@@ -374,6 +387,7 @@ internal fun CaptureScreen(
                 if (!model.cameraBack) {
                     FilledTonalButton(
                         onClick = { model.show(SkyScreen.EDITOR) },
+                        enabled = !shotPending && !model.busy,
                         modifier = Modifier.align(Alignment.CenterEnd).heightIn(min = 48.dp)
                             .semantics { contentDescription = "Страницы" },
                         contentPadding = if (compact) PaddingValues(horizontal = 10.dp) else ButtonDefaults.ContentPadding,
@@ -393,7 +407,7 @@ internal fun CaptureScreen(
                 available.forEach { option ->
                     val selected = option.id == chosen.id
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !shotPending) {
                             model.preferences.chooseLens(option.id)
                             onLensSheet(false)
                         }.padding(horizontal = 24.dp),
@@ -448,11 +462,22 @@ private fun LivePreview(
 
 @Composable
 private fun Shutter(enabled: Boolean, size: Dp, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .92f else 1f, tween(140), label = "Shutter press")
+    val fill by animateColorAsState(if (enabled) Color.White else Color(0x99FFFFFF), tween(170), label = "Shutter fill")
     Box(
-        Modifier.size(size).clip(CircleShape).background(if (enabled) Color.White else Color(0x99FFFFFF))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.size(size).clip(CircleShape)
+            .clickable(touch, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Снять страницу" },
-    )
+    ) {
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }.clip(CircleShape).background(fill),
+        )
+    }
 }
 
 @Composable

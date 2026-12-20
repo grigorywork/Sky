@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.time.LocalDate
 
 internal enum class SkyScreen { CAMERA, EDITOR, CROP, CLEANUP, MARKUP, SETTINGS }
@@ -440,41 +441,58 @@ internal class SkyViewModel(
         val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
         val gallery = preferences.galleryCopies
         task("Фото не сохранилось") {
-            val (next, images) = withContext(Dispatchers.IO) {
-                val captured = store.capture(file, mode == CaptureMode.BOOK && !replace).map { page ->
-                    val corners = if (detect) runCatching { PageImages.edges(store.source(page), page) }.getOrNull() else null
-                    page.copy(
-                        perspective = corners,
-                        filter = if (mode == CaptureMode.BOARD) PageFilter.AUTO else PageFilter.ORIGINAL,
-                    )
-                }
-                val result = if (replace) {
-                    existing.map {
-                        if (it.id == replaceId) captured.single().copy(id = it.id, paperSize = it.paperSize)
-                        else it
+            var galleryInput: InputStream? = null
+            try {
+                val (next, images) = withContext(Dispatchers.IO) {
+                    val captured = store.capture(file, mode == CaptureMode.BOOK && !replace).map { page ->
+                        val corners = if (detect) runCatching { PageImages.edges(store.source(page), page) }.getOrNull() else null
+                        page.copy(
+                            perspective = corners,
+                            filter = if (mode == CaptureMode.BOARD) PageFilter.AUTO else PageFilter.ORIGINAL,
+                        )
                     }
-                } else {
-                    existing.withPagesAfter(anchor, captured)
+                    val result = if (replace) {
+                        existing.map {
+                            if (it.id == replaceId) captured.single().copy(id = it.id, paperSize = it.paperSize)
+                            else it
+                        }
+                    } else {
+                        existing.withPagesAfter(anchor, captured)
+                    }
+                    store.save(result, captured)
+                    if (gallery) {
+                        // Hold the original open even if the user deletes its page before the gallery copy finishes.
+                        galleryInput = runCatching { store.source(captured.first()).inputStream() }.getOrNull()
+                    }
+                    result to captured
                 }
-                store.save(result, captured)
-                result to captured
-            }
-            val first = images.first()
-            pages = next
-            selection = if (replace) replaceId else first.id
-            rememberDraftPosition()
-            if (anchor != null && cameraInsertAfter == anchor) cameraInsertAfter = images.last().id
-            if (gallery) {
-                val copied = withContext(Dispatchers.IO) {
-                    runCatching { GalleryCopy.save(application, store.source(first)) }.isSuccess
+                val first = images.first()
+                pages = next
+                selection = if (replace) replaceId else first.id
+                rememberDraftPosition()
+                if (anchor != null && cameraInsertAfter == anchor) cameraInsertAfter = images.last().id
+                if (screen == SkyScreen.CAMERA) {
+                    if (card) cardBackSide = !cardBackSide
+                    captureReview = CaptureReview(first.copy(region = Crop.Full, perspective = null), returnToEditor)
                 }
-                if (!copied) message = "Копия в галерее не сохранилась"
-            }
-            if (screen == SkyScreen.CAMERA) {
-                if (card) cardBackSide = !cardBackSide
-                captureReview = CaptureReview(first.copy(region = Crop.Full, perspective = null), returnToEditor)
+                if (gallery) {
+                    val input = galleryInput
+                    if (input == null) message = "Копия в галерее не сохранилась" else {
+                        saveGalleryCopy(input)
+                        galleryInput = null
+                    }
+                }
+            } finally {
+                runCatching { galleryInput?.close() }
             }
         }
+    }
+
+    private fun saveGalleryCopy(input: InputStream) {
+        viewModelScope.launch {
+            val copied = withContext(Dispatchers.IO) { runCatching { GalleryCopy.save(application, input) }.isSuccess }
+            if (!copied && message == null) message = "Копия в галерее не сохранилась"
+        }.invokeOnCompletion { runCatching { input.close() } }
     }
 
     fun finishCaptureReview(id: String) {

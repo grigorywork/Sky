@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -21,7 +22,7 @@ internal object GalleryCopy {
     fun canSave(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
         legacyPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
 
-    fun save(context: Context, source: File) {
+    fun save(context: Context, source: InputStream) {
         val date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         val name = "Sky-$date-" + UUID.randomUUID().toString().take(8) + ".jpg"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -36,7 +37,7 @@ internal object GalleryCopy {
                 ?: throw IOException("Галерея недоступна")
             try {
                 val output = resolver.openOutputStream(result) ?: throw IOException("Галерея недоступна")
-                output.use { stream -> source.inputStream().use { it.copyTo(stream) } }
+                output.use { source.copyTo(it) }
                 val saved = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
                 check(resolver.update(result, saved, null, null) == 1)
             } catch (error: Exception) {
@@ -49,13 +50,13 @@ internal object GalleryCopy {
     }
 
     @Suppress("DEPRECATION")
-    private fun saveLegacy(context: Context, source: File, name: String) {
+    private fun saveLegacy(context: Context, source: InputStream, name: String) {
         val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Sky")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Галерея недоступна")
         val temporary = File.createTempFile("Sky-", ".tmp", directory)
         val saved = File(directory, name)
         try {
-            source.inputStream().use { input -> temporary.outputStream().use { input.copyTo(it) } }
+            temporary.outputStream().use { source.copyTo(it) }
             if (!temporary.renameTo(saved)) throw IOException("Фото не записалось")
             MediaScannerConnection.scanFile(context, arrayOf(saved.path), arrayOf("image/jpeg"), null)
         } finally {

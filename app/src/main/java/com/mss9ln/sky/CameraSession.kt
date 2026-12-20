@@ -63,6 +63,7 @@ internal class CameraPreview(
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var running = false
     private var worker: CameraSession? = null
+    private var shotRequested = false
     private var retries = 0
     private val reconnect = Runnable {
         if (running && isAvailable) surfaceTexture?.let(::start)
@@ -82,8 +83,12 @@ internal class CameraPreview(
         stop()
     }
 
-    fun capture() {
-        worker?.capture(rotationDegrees(display?.rotation ?: Surface.ROTATION_0))
+    fun capture(): Boolean {
+        val active = worker ?: return false
+        if (shotRequested) return false
+        shotRequested = true
+        active.capture(rotationDegrees(display?.rotation ?: Surface.ROTATION_0))
+        return true
     }
 
     fun setTorch(enabled: Boolean) {
@@ -139,13 +144,17 @@ internal class CameraPreview(
             onError = { currentView()?.onError?.invoke(it) },
             onPhoto = { file ->
                 val view = currentView()
-                if (view != null) view.onPhoto(file) else file.delete()
+                if (view == null) file.delete() else {
+                    view.shotRequested = false
+                    view.onPhoto(file)
+                }
             },
-            onCaptureFailed = { currentView()?.onCaptureFailed?.invoke() },
+            onCaptureFailed = { currentView()?.failPendingShot() },
             onStopped = { shouldReconnect ->
                 currentView()?.let { view ->
                     view.worker = null
                     view.onTorch(false)
+                    view.failPendingShot()
                     if (shouldReconnect) view.scheduleReconnect()
                 }
             },
@@ -162,6 +171,13 @@ internal class CameraPreview(
         old?.let(CameraQueue::cancel)
         onReady(false)
         onTorch(false)
+        failPendingShot()
+    }
+
+    private fun failPendingShot() {
+        if (!shotRequested) return
+        shotRequested = false
+        onCaptureFailed()
     }
 
     private fun scheduleReconnect() {
