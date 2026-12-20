@@ -155,7 +155,9 @@ internal class EditUndo(
     val previousSelection: String?,
     val store: DocumentStore,
     val discardableSources: Set<String>,
-)
+) {
+    fun withMessage(message: String) = EditUndo(message, before, after, previousSelection, store, discardableSources)
+}
 
 private data class OpenDraft(val id: String, val store: DocumentStore, val pages: List<Page>, val selection: String?)
 
@@ -551,7 +553,13 @@ internal class SkyViewModel(
             pendingUndo = null
             return
         }
-        task("Отмена не сохранилась", onSettled = { pendingUndo = null }) {
+        val errorMessage = "Отмена не сохранилась"
+        task(
+            errorMessage,
+            onError = { lastUndo = change.withMessage(errorMessage) },
+            onSettled = { pendingUndo = null },
+            showError = false,
+        ) {
             withContext(Dispatchers.IO) { change.store.save(change.before) }
             pages = change.before
             selection = selection ?: change.previousSelection
@@ -758,6 +766,7 @@ internal class SkyViewModel(
         errorText: String,
         onError: () -> Unit = {},
         onSettled: () -> Unit = {},
+        showError: Boolean = true,
         block: suspend () -> Unit,
     ) {
         busy = true
@@ -768,9 +777,11 @@ internal class SkyViewModel(
                 throw error
             } catch (error: Exception) {
                 onError()
-                message = when (error) {
-                    is ImportError, is OcrError, is ExportConflict -> error.message
-                    else -> errorText
+                if (showError) {
+                    message = when (error) {
+                        is ImportError, is OcrError, is ExportConflict -> error.message
+                        else -> errorText
+                    }
                 }
                 android.util.Log.w("Sky", errorText, error)
             } finally {
