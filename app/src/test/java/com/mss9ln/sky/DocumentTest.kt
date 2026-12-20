@@ -54,6 +54,20 @@ class DocumentTest {
     }
 
     @Test
+    fun anOriginalPhotoStreamRequiresTheFullPhotoToAppearInThePdf() {
+        val full = Page("full").rotate()
+        val spread = capturedPages("spread", book = true).map(Page::rotate)
+        val loneHalf = capturedPages("lone-half", book = true).first()
+        val (left, right) = capturedPages("partly-edited", book = true)
+        val cropped = Page("cropped", crop = Crop(.1f, .1f, .9f, .9f))
+        val mark = PageMark(MarkTool.LINE, PageCorner(.2f, .2f), PageCorner(.7f, .7f))
+        val marked = Page("marked", marks = listOf(mark))
+        val pages = listOf(full, loneHalf, left, right.copy(filter = PageFilter.GRAY), cropped, marked) + spread
+
+        assertEquals(setOf(full.source, spread.first().source), completePhotoSources(pages))
+    }
+
+    @Test
     fun insertionPreservesTheExistingOrderAndKeepsEachBatchTogether() {
         val first = Page("first.pdf", pdfIndex = 0)
         val last = first.copy(id = "last", pdfIndex = 1)

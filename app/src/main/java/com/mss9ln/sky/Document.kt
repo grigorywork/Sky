@@ -39,6 +39,8 @@ internal data class Crop(
 
     companion object {
         val Full = Crop()
+        val LeftHalf = Crop(right = .5f)
+        val RightHalf = Crop(left = .5f)
     }
 }
 
@@ -72,10 +74,16 @@ internal data class Page(
 }
 
 internal fun capturedPages(source: String, book: Boolean): List<Page> = if (book) {
-    listOf(Page(source, region = Crop(right = .5f)), Page(source, region = Crop(left = .5f)))
+    listOf(Page(source, region = Crop.LeftHalf), Page(source, region = Crop.RightHalf))
 } else {
     listOf(Page(source))
 }
+
+internal fun completePhotoSources(pages: List<Page>): Set<String> = pages.asSequence()
+    .filter { it.pdfIndex == null && !it.hasPixelEdits && it.crop == Crop.Full && it.marks.isEmpty() }
+    .groupBy(Page::source, Page::region)
+    .filterValues { Crop.Full in it || (Crop.LeftHalf in it && Crop.RightHalf in it) }
+    .keys
 
 internal fun List<Page>.withPagesAfter(anchor: String?, added: List<Page>): List<Page> {
     if (anchor == null) return this + added

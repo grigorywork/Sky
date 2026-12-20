@@ -178,7 +178,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                 .mapValues { (_, indexes) -> indexes.toSet() }
         } else emptyMap()
         PDDocument(scratchMemory()).use { output ->
-            val originalJpegs = PdfOriginalJpegs(output)
+            val originalJpegs = PdfOriginalJpegs(output, pages)
             var textLayer: TextLayer? = null
             try {
                 OriginalPdf(output, nativePages).use { original ->
@@ -395,7 +395,11 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         checkpoint: () -> Unit,
     ): PDPage {
         val highQuality = options.edge >= HIGH_EXPORT_EDGE
-        val edge = if (highQuality && source.pdfIndex == null) HIGH_PHOTO_PDF_EDGE else options.edge
+        val edge = when {
+            !highQuality || source.pdfIndex != null -> options.edge
+            !source.hasPixelEdits && (source.region != Crop.Full || source.crop != Crop.Full) -> HIGH_PHOTO_CROP_EDGE
+            else -> HIGH_PHOTO_PDF_EDGE
+        }
         val image = PageImages.render(
             store.source(source), source, edge,
             applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint,
@@ -457,5 +461,6 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         const val LEGACY_CLOUD_CACHE = "cloud"
         const val EXPORT_TEMP = "sky-export-"
         const val HIGH_PHOTO_PDF_EDGE = 3_120
+        const val HIGH_PHOTO_CROP_EDGE = 4_096
     }
 }

@@ -13,7 +13,9 @@ import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
 import kotlin.math.roundToInt
 
-internal class PdfOriginalJpegs(private val output: PDDocument) {
+internal class PdfOriginalJpegs(private val output: PDDocument, pages: List<Page>) {
+    // A clipped image stream still contains the entire photograph.
+    private val completeSources = completePhotoSources(pages)
     private val originals = mutableMapOf<File, PDImageXObject?>()
 
     fun write(
@@ -23,7 +25,7 @@ internal class PdfOriginalJpegs(private val output: PDDocument) {
         text: TextLayer?,
         checkpoint: () -> Unit,
     ): PDPage? {
-        if (options.edge < HIGH_EXPORT_EDGE || edit.pdfIndex != null || edit.hasPixelEdits) return null
+        if (options.edge < HIGH_EXPORT_EDGE || edit.pdfIndex != null || edit.hasPixelEdits || edit.source !in completeSources) return null
         if (!originals.containsKey(source)) originals[source] = embed(source)
         val jpeg = originals[source] ?: return null
         val width = jpeg.width.toFloat()
