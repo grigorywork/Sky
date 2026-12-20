@@ -7,9 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,9 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1765AE),
@@ -209,12 +214,13 @@ internal fun SkyApp(model: SkyViewModel) {
                 val entry = remember(destination) { Animatable(if (shown) 0f else 1f) }
                 LaunchedEffect(entry) {
                     shown = true
-                    entry.animateTo(1f, tween(180, easing = LinearOutSlowInEasing))
+                    entry.animateTo(1f, tween(230, easing = LinearOutSlowInEasing))
                 }
                 val screenMotion = if (destination == SkyScreen.CAMERA) Modifier else Modifier.graphicsLayer {
                     val progress = entry.value
-                    alpha = .45f + .55f * progress
+                    alpha = .82f + .18f * progress
                     translationY = 8.dp.toPx() * (1f - progress)
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 key(destination) {
                     Box(Modifier.fillMaxSize().then(screenMotion)) {
@@ -233,10 +239,18 @@ internal fun SkyApp(model: SkyViewModel) {
                     }
                 }
 
-                if (model.busy) {
-                    LinearProgressIndicator(
-                        Modifier.align(Alignment.TopCenter).safeDrawingPadding().fillMaxWidth(),
-                    )
+                var showProgress by remember { mutableStateOf(false) }
+                LaunchedEffect(model.busy) {
+                    if (model.busy) delay(150)
+                    showProgress = model.busy
+                }
+                AnimatedVisibility(
+                    visible = showProgress,
+                    modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(130)),
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 SnackbarHost(
                     snackbar,

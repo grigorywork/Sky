@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -45,6 +47,20 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
     var original by remember(page.id) { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var imageSize by remember(file, page.id) { mutableStateOf(IntSize.Zero) }
+    var renderEdge by remember(page.id, file) { mutableIntStateOf(0) }
+    val screenEdge = maxOf(viewport.width, viewport.height)
+    val zoomStep = when {
+        zoom >= 2.6f -> 3
+        zoom >= 1.55f -> 2
+        else -> 1
+    }
+    val requestedEdge = ((screenEdge + 127) / 128 * 128 * zoomStep).coerceIn(768, 2_800)
+    LaunchedEffect(screenEdge > 0, requestedEdge) {
+        if (screenEdge > 0 && requestedEdge > renderEdge) {
+            if (renderEdge != 0) delay(100)
+            renderEdge = requestedEdge
+        }
+    }
     val gestures = rememberTransformableState { zoomChange, panChange, _ ->
         zoom = (zoom * zoomChange).coerceIn(1f, 4f)
         offset = limitPan(offset + panChange, zoom, viewport, imageSize)
@@ -84,19 +100,21 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
                 }
             },
     ) {
-        val beforeCleanup = if (page.spots.isNotEmpty()) {
-            val result by pageBitmap(file, page.copy(spots = emptyList(), marks = emptyList()), 960)
+        val beforeCleanup = if (original && page.spots.isNotEmpty() && renderEdge > 0) {
+            val result by pageBitmap(file, page.copy(spots = emptyList(), marks = emptyList()), renderEdge)
             result?.getOrNull()
         } else null
         val comparing = original && (page.spots.isEmpty() || beforeCleanup != null)
-        PreviewImage(
-            file, page, 960, Modifier.fillMaxSize().graphicsLayer {
-                scaleX = zoom
-                scaleY = zoom
-                translationX = offset.x
-                translationY = offset.y
-            }, original = comparing, beforeCleanup = beforeCleanup, onImageSize = { imageSize = it },
-        )
+        if (renderEdge > 0) {
+            PreviewImage(
+                file, page, renderEdge, Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = zoom
+                    scaleY = zoom
+                    translationX = offset.x
+                    translationY = offset.y
+                }, original = comparing, beforeCleanup = beforeCleanup, onImageSize = { imageSize = it },
+            )
+        }
         if (comparing) {
             Text(
                 "До обработки",

@@ -3,14 +3,17 @@ package com.mss9ln.sky
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,11 +55,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
@@ -88,6 +94,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -108,24 +115,26 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalCoroutinesApi::class)
 private val PreviewDispatcher = Dispatchers.IO.limitedParallelism(2)
+private val ThumbnailWidth = 64.dp
+private val ThumbnailHeight = 76.dp
+private val ThumbnailSpacing = 5.dp
 
 @Composable
 internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>?> {
     val cache = LocalContext.current.cacheDir
-    return produceState<Result<Bitmap>?>(
-        null, file, page.pdfIndex, page.turns, page.crop, page.region,
-        page.perspective, page.spots, page.bookCurve, page.marks, edge, cache,
-    ) {
-        value = null
-        value = withContext(PreviewDispatcher) {
-            try {
-                val context = currentCoroutineContext()
-                Result.success(PageImages.render(file, page, edge, pdfCache = cache, checkpoint = context::ensureActive))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Result.failure(error)
+    return key(file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, page.spots, page.bookCurve, page.marks) {
+        produceState<Result<Bitmap>?>(null, edge, cache) {
+            val render = withContext(PreviewDispatcher) {
+                try {
+                    val context = currentCoroutineContext()
+                    Result.success(PageImages.render(file, page, edge, pdfCache = cache, checkpoint = context::ensureActive))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
             }
+            if (render.isSuccess || value?.isSuccess != true) value = render
         }
     }
 }
@@ -150,6 +159,7 @@ internal fun EditorScreen(
     var navigatorOpen by remember { mutableStateOf(false) }
     val page = model.current
     val enabled = model.readyForImport
+    val selectedIndex = model.pages.indexOfFirst { it.id == model.selection }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val fontScale = LocalDensity.current.fontScale
@@ -180,9 +190,8 @@ internal fun EditorScreen(
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
                 SkyAction(painterResource(R.drawable.ic_drafts), "Черновики", model.canSwitchDraft) { draftsOpen = true }
                 if (model.pages.size > 1) {
-                    val position = model.pages.indexOfFirst { it.id == model.selection } + 1
                     Text(
-                        "$position / ${model.pages.size}", Modifier.weight(1f),
+                        "${selectedIndex + 1} / ${model.pages.size}", Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -225,21 +234,10 @@ internal fun EditorScreen(
                         .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Column(
-                        (if (compact) Modifier else Modifier.weight(1f)).fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-                    ) {
-                        FilledTonalButton(
-                            onClick = { paperMenu = true },
-                            enabled = enabled,
-                            modifier = Modifier.align(Alignment.End).padding(end = 4.dp)
-                                .heightIn(min = 48.dp).semantics { contentDescription = "Формат страницы" },
-                        ) {
-                            Text(page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла")
-                        }
+                    Column((if (compact) Modifier else Modifier.weight(1f)).fillMaxWidth()) {
                         EditorPagePreview(
                             model.source(page), page,
-                            (if (compact) Modifier.height(164.dp) else Modifier.weight(1f)).fillMaxWidth().padding(8.dp),
+                            (if (compact) Modifier.height(172.dp) else Modifier.weight(1f)).fillMaxWidth(),
                         )
                         if (page.pdfIndex != null && !page.preservesPdf) {
                             Text(
@@ -250,8 +248,11 @@ internal fun EditorScreen(
                             )
                         }
                     }
-                    EditorTools(model, page, enabled, filterColumns, actionSpacing) { tonesOpen = true }
-                    PageStrip(model, enabled)
+                    EditorTools(
+                        model, page, enabled, filterColumns, actionSpacing,
+                        onPaper = { paperMenu = true }, onTones = { tonesOpen = true },
+                    )
+                    PageStrip(model, enabled, selectedIndex)
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -268,9 +269,6 @@ internal fun EditorScreen(
                         Spacer(Modifier.size(6.dp))
                         Text(if (condensed) "PDF" else "Сохранить PDF", maxLines = 1)
                     }
-                    SkyAction(painterResource(R.drawable.ic_export_images), "Экспорт изображений", enabled) {
-                        imagesOpen = true
-                    }
                     Box {
                         SkyAction(Icons.Filled.MoreVert, "Ещё", enabled) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -282,13 +280,40 @@ internal fun EditorScreen(
                                     shareName = model.preferences.nextFileStem()
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("Экспорт изображений") },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_export_images), null) },
+                                onClick = {
+                                    menu = false
+                                    imagesOpen = true
+                                },
+                            )
                             if (multiplePages) {
+                                HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("К странице") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
                                     onClick = {
                                         menu = false
                                         navigatorOpen = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Переместить влево") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) },
+                                    enabled = selectedIndex > 0,
+                                    onClick = {
+                                        menu = false
+                                        model.move(page.id, -1)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Переместить вправо") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) },
+                                    enabled = selectedIndex in 0 until model.pages.lastIndex,
+                                    onClick = {
+                                        menu = false
+                                        model.move(page.id, 1)
                                     },
                                 )
                             }
@@ -346,7 +371,7 @@ internal fun EditorScreen(
     }
 
     if (imagesOpen) {
-        ImageExportDialog(onDismiss = { imagesOpen = false }) { format, all ->
+        ImageExportDialog(multiplePages = model.pages.size > 1, onDismiss = { imagesOpen = false }) { format, all ->
             imagesOpen = false
             onImages(format, all)
         }
@@ -384,6 +409,7 @@ private fun EditorTools(
     enabled: Boolean,
     filterColumns: Int,
     actionSpacing: Dp,
+    onPaper: () -> Unit,
     onTones: () -> Unit,
 ) {
     val expanded = model.editingToolsOpen
@@ -394,7 +420,7 @@ private fun EditorTools(
     var confirmRemove by rememberSaveable(model.activeDraft) { mutableStateOf(false) }
     val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
     val editingGroup = group.size > 1
-    val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "Editing tools arrow")
+    val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(230), label = "Editing tools arrow")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FilledTonalButton(
             onClick = {
@@ -411,8 +437,8 @@ private fun EditorTools(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(160)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+            enter = expandVertically(tween(230, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(160)),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (editingGroup) {
@@ -482,6 +508,13 @@ private fun EditorTools(
                         Spacer(Modifier.size(6.dp))
                         Text("Текст")
                     }
+                    TextButton(
+                        onClick = onPaper, enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Формат страницы" },
+                    ) {
+                        val format = page.paperSize?.name ?: if (page.pdfIndex == null) model.preferences.paperSize.name else "Из файла"
+                        Text("Формат · $format")
+                    }
                     if (page.region != Crop.Full) {
                         TextButton(onClick = model::toggleBookCurve, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(if (page.bookCurve == null) "Выпрямить" else "Сбросить выпрямление")
@@ -516,37 +549,74 @@ private fun EditorTools(
 }
 
 @Composable
-private fun ImageExportDialog(onDismiss: () -> Unit, onSave: (ExportFormat, Boolean) -> Unit) {
+private fun ImageExportDialog(multiplePages: Boolean, onDismiss: () -> Unit, onSave: (ExportFormat, Boolean) -> Unit) {
+    val formats = listOf(ExportFormat.PNG, ExportFormat.JPEG)
     var format by rememberSaveable { mutableStateOf(ExportFormat.PNG) }
     var all by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Экспорт изображений") },
         text = {
-            Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(ExportFormat.PNG, ExportFormat.JPEG).forEach { choice ->
-                        FilterChip(
-                            selected = choice == format, onClick = { format = choice },
-                            label = { Text(choice.label) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val singleColumn = maxWidth.value / LocalDensity.current.fontScale < 190f
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ExportChoices("Формат", formats.map(ExportFormat::label), formats.indexOf(format)) { format = formats[it] }
+                    if (multiplePages) {
+                        ExportChoices("Страницы", listOf("Эта страница", "Все страницы"), if (all) 1 else 0, singleColumn) {
+                            all = it == 1
+                        }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = !all, onClick = { all = false }, label = { Text("Эта страница") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    )
-                    FilterChip(
-                        selected = all, onClick = { all = true }, label = { Text("Все страницы") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    )
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(format, all) }) { Text("Сохранить") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        confirmButton = {
+            Button(onClick = { onSave(format, all && multiplePages) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Отмена") }
+        },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExportChoices(
+    title: String,
+    choices: List<String>,
+    active: Int,
+    singleColumn: Boolean = false,
+    onChoose: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        FlowRow(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = if (singleColumn) 1 else 2,
+        ) {
+            choices.forEachIndexed { index, label ->
+                val activeChoice = index == active
+                Surface(
+                    selected = activeChoice,
+                    onClick = { onChoose(index) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (activeChoice) colors.primaryContainer else colors.surfaceVariant,
+                    contentColor = if (activeChoice) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    border = if (activeChoice) BorderStroke(1.dp, colors.primary) else null,
+                ) {
+                    Box(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -613,60 +683,58 @@ private fun Filters(
 }
 
 @Composable
-private fun PageStrip(model: SkyViewModel, enabled: Boolean) {
-    val index = model.pages.indexOfFirst { it.id == model.selection }
+private fun PageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
     val strip = rememberLazyListState()
+    val thumbnailEdge = with(LocalDensity.current) { (ThumbnailHeight - 6.dp).toPx() * 1.2f }
+        .roundToInt().coerceIn(160, 400)
     LaunchedEffect(index) {
         if (index >= 0 && strip.layoutInfo.visibleItemsInfo.none { it.index == index }) {
             strip.animateScrollToItem(index)
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "Переместить влево", enabled && index > 0) {
-            model.current?.let { model.move(it.id, -1) }
-        }
-        LazyRow(
-            Modifier.weight(1f).padding(horizontal = 4.dp),
-            state = strip,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            itemsIndexed(model.pages, key = { _, page -> page.id }) { position, page ->
-                val selected = model.selection == page.id
-                val move by rememberUpdatedState<(Int) -> Unit>({ model.move(page.id, it) })
-                var offset by remember(page.id) { mutableFloatStateOf(0f) }
-                Box(
-                    Modifier.animateItem(fadeInSpec = tween(130), placementSpec = tween(170), fadeOutSpec = tween(100))
-                        .size(58.dp, 68.dp).zIndex(if (offset == 0f) 0f else 1f)
-                        .graphicsLayer { translationX = offset }.clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                        .semantics { contentDescription = "Страница " + (position + 1); this.selected = selected }
-                        .clickable { model.select(page.id) }
-                        .pointerInput(page.id, enabled) {
-                            if (enabled) {
-                                val step = 63.dp.toPx()
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { model.select(page.id) },
-                                    onDragEnd = { move((offset / step).roundToInt()); offset = 0f },
-                                    onDragCancel = { offset = 0f },
-                                ) { change, distance ->
-                                    change.consume()
-                                    offset += distance.x
-                                }
+    LazyRow(
+        Modifier.fillMaxWidth(),
+        state = strip,
+        horizontalArrangement = Arrangement.spacedBy(ThumbnailSpacing),
+    ) {
+        itemsIndexed(model.pages, key = { _, page -> page.id }) { position, page ->
+            val selected = model.selection == page.id
+            val move by rememberUpdatedState<(Int) -> Unit>({ model.move(page.id, it) })
+            var offset by remember(page.id) { mutableFloatStateOf(0f) }
+            val frame = RoundedCornerShape(10.dp)
+            val outline by animateColorAsState(
+                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                tween(200, easing = FastOutSlowInEasing), label = "Selected page",
+            )
+            Box(
+                Modifier.animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(140))
+                    .size(ThumbnailWidth, ThumbnailHeight).zIndex(if (offset == 0f) 0f else 1f)
+                    .graphicsLayer { translationX = offset }.clip(frame)
+                    .background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, outline, frame)
+                    .semantics { contentDescription = "Страница " + (position + 1); this.selected = selected }
+                    .clickable { model.select(page.id) }
+                    .pointerInput(page.id, enabled) {
+                        if (enabled) {
+                            val step = (ThumbnailWidth + ThumbnailSpacing).toPx()
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { model.select(page.id) },
+                                onDragEnd = { move((offset / step).roundToInt()); offset = 0f },
+                                onDragCancel = { offset = 0f },
+                            ) { change, distance ->
+                                change.consume()
+                                offset += distance.x
                             }
-                        },
-                ) {
-                    PreviewImage(model.source(page), page, 160, Modifier.fillMaxSize().padding(5.dp))
-                    Text(
-                        (position + 1).toString(),
-                        Modifier.align(Alignment.BottomEnd).clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surface).padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
+                        }
+                    },
+            ) {
+                PreviewImage(model.source(page), page, thumbnailEdge, Modifier.fillMaxSize().padding(3.dp))
+                Text(
+                    (position + 1).toString(),
+                    Modifier.align(Alignment.BottomEnd).clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surface).padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
-        }
-        SkyAction(Icons.AutoMirrored.Filled.ArrowForward, "Переместить вправо", enabled && index in 0 until model.pages.lastIndex) {
-            model.current?.let { model.move(it.id, 1) }
         }
     }
 }
@@ -698,8 +766,10 @@ internal fun PreviewImage(
             }
         }
     }
-    val previewModifier = if (edge > 160) {
-        val opacity by animateFloatAsState(if (bitmap != null) 1f else 0f, tween(140), label = "Page preview")
+    val previewModifier = if (edge >= 480) {
+        val opacity by animateFloatAsState(
+            if (bitmap != null) 1f else 0f, tween(180, easing = FastOutSlowInEasing), label = "Page preview",
+        )
         modifier.graphicsLayer { alpha = opacity }
     } else modifier
     if (bitmap != null) {
@@ -731,7 +801,7 @@ internal fun PreviewImage(
             displayed.asImageBitmap(), contentDescription = null, modifier = contentModifier,
             contentScale = ContentScale.Fit, colorFilter = if (original) null else color,
         )
-    } else if (result?.isFailure == true && edge > 160) {
+    } else if (result?.isFailure == true && edge >= 480) {
         Box(modifier, contentAlignment = Alignment.Center) { Text("Страница не открылась") }
     }
 }
