@@ -92,6 +92,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -523,9 +524,12 @@ private fun ImageExportDialog(multiplePages: Boolean, onDismiss: () -> Unit, onS
     var all by rememberSaveable { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val fontScale = LocalDensity.current.fontScale
-    val compactTitle = configuration.screenWidthDp < 320 * fontScale || configuration.screenHeightDp < 360 * fontScale
+    val shortScreen = configuration.screenHeightDp < 360 * fontScale
+    val compactTitle = configuration.screenWidthDp < 320 * fontScale || shortScreen
+    val landscape = configuration.screenWidthDp > configuration.screenHeightDp
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = !(shortScreen && landscape)),
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (compactTitle) "Экспорт" else "Экспорт изображений") },
         text = {
