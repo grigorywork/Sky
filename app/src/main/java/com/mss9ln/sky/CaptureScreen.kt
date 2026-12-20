@@ -321,7 +321,8 @@ internal fun CaptureScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (available.size > 1) {
                         FilledTonalButton(
-                            onClick = { onLensSheet(true) }, enabled = !shotPending && !model.busy && review == null,
+                            onClick = { if (!shotPending) onLensSheet(true) },
+                            enabled = !shotPending && !model.busy && review == null,
                             modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
                         ) {
                             Text(

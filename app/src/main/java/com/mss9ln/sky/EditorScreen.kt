@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -73,6 +74,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -107,8 +109,10 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -700,14 +704,30 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
         itemsIndexed(model.pages, key = { _, page -> page.id }) { position, page ->
             val selected = model.selection == page.id
             val move by rememberUpdatedState<(Int) -> Unit>({ model.move(page.id, it) })
+            val currentPosition by rememberUpdatedState(position)
+            val lastIndex by rememberUpdatedState(model.pages.lastIndex)
+            val scope = rememberCoroutineScope()
             var offset by remember(page.id) { mutableFloatStateOf(0f) }
+            var settling by remember(page.id) { mutableStateOf(false) }
+            var settleJob by remember(page.id) { mutableStateOf<Job?>(null) }
+            fun settle() {
+                settleJob?.cancel()
+                settleJob = scope.launch {
+                    animate(offset, 0f, animationSpec = tween(220, easing = FastOutSlowInEasing)) { value, _ -> offset = value }
+                    settling = false
+                }
+            }
             val frame = RoundedCornerShape(10.dp)
             val outline by animateColorAsState(
                 if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                 tween(200, easing = FastOutSlowInEasing), label = "Selected page",
             )
             Box(
-                Modifier.animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(140))
+                Modifier.animateItem(
+                    fadeInSpec = tween(180),
+                    placementSpec = if (settling) null else tween(200, easing = FastOutSlowInEasing),
+                    fadeOutSpec = tween(140),
+                )
                     .size(ThumbnailWidth, ThumbnailHeight).zIndex(if (offset == 0f) 0f else 1f)
                     .graphicsLayer { translationX = offset }.clip(frame)
                     .background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, outline, frame)
@@ -717,9 +737,20 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
                         if (enabled) {
                             val step = (ThumbnailWidth + ThumbnailSpacing).toPx()
                             detectDragGesturesAfterLongPress(
-                                onDragStart = { model.select(page.id) },
-                                onDragEnd = { move((offset / step).roundToInt()); offset = 0f },
-                                onDragCancel = { offset = 0f },
+                                onDragStart = {
+                                    settleJob?.cancel()
+                                    settling = false
+                                    model.select(page.id)
+                                },
+                                onDragEnd = {
+                                    val movement = (offset / step).roundToInt()
+                                        .coerceIn(-currentPosition, (lastIndex - currentPosition).coerceAtLeast(0))
+                                    settling = true
+                                    offset -= movement * step
+                                    move(movement)
+                                    settle()
+                                },
+                                onDragCancel = { settle() },
                             ) { change, distance ->
                                 change.consume()
                                 offset += distance.x
