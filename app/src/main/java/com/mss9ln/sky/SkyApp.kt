@@ -180,11 +180,9 @@ internal fun SkyApp(model: SkyViewModel) {
     val editUndo = model.editUndo.takeIf { model.screen == SkyScreen.EDITOR }
     LaunchedEffect(editUndo) {
         val change = editUndo ?: return@LaunchedEffect
-        try {
-            val result = snackbar.showSnackbar(change.message, "Отменить", duration = SnackbarDuration.Long)
-            if (result == SnackbarResult.ActionPerformed) model.undoEdit(change)
-        } finally {
-            model.dismissEditUndo(change)
+        when (snackbar.showSnackbar(change.message, "Отменить", duration = SnackbarDuration.Long)) {
+            SnackbarResult.ActionPerformed -> model.undoEdit(change)
+            SnackbarResult.Dismissed -> model.dismissEditUndo(change)
         }
     }
     LaunchedEffect(model.preparedShare) {

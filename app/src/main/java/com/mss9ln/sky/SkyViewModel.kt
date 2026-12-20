@@ -13,6 +13,7 @@ import android.os.PersistableBundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.IntentCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -189,7 +191,8 @@ internal class SkyViewModel(
     var message by mutableStateOf<String?>(null)
         private set
     private var lastUndo by mutableStateOf<EditUndo?>(null)
-    val editUndo get() = lastUndo?.takeIf { it.after === pages }
+    private var pendingUndo by mutableStateOf<EditUndo?>(null)
+    val editUndo get() = lastUndo?.takeIf { it.after === pages && it !== pendingUndo }
     var preparedShare by mutableStateOf<Uri?>(null)
         private set
     var captureReview by mutableStateOf<CaptureReview?>(null)
@@ -211,6 +214,11 @@ internal class SkyViewModel(
 
     init {
         PDFBoxResourceLoader.init(application)
+        viewModelScope.launch {
+            snapshotFlow { pendingUndo.takeIf { readyForImport } }.collect { change ->
+                if (change != null) restoreEdit(change)
+            }
+        }
         var interrupted: PendingFileExport? = null
         task("Черновик не открылся", onError = { failedLoad = true }, onSettled = {
             loading = false
@@ -271,6 +279,7 @@ internal class SkyViewModel(
             activeDraft = opened.id
             store = opened.store
             exporter = DocumentExporter(store, application.cacheDir, ocr)
+            lastUndo?.let(::dismissEditUndo)
         }
         pages = opened.pages
         selection = opened.selection
@@ -510,7 +519,22 @@ internal class SkyViewModel(
     }
 
     fun undoEdit(change: EditUndo) {
-        if (editUndo === change) update(change.before, selection ?: change.previousSelection)
+        if (editUndo === change) pendingUndo = change
+    }
+
+    private fun restoreEdit(change: EditUndo) {
+        if (!readyForImport) return
+        if (lastUndo !== change || change.after !== pages || change.store !== store || failedLoad) {
+            pendingUndo = null
+            return
+        }
+        task("Отмена не сохранилась", onSettled = { pendingUndo = null }) {
+            withContext(Dispatchers.IO) { change.store.save(change.before) }
+            pages = change.before
+            selection = selection ?: change.previousSelection
+            lastUndo = null
+            rememberDraftPosition()
+        }
     }
 
     fun dismissEditUndo(change: EditUndo) {

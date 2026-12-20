@@ -138,8 +138,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     fun share(pages: List<Page>, options: ExportOptions, name: String): File {
         val filename = requireNotNull(pdfFileName(name))
         val shared = File(cacheDir, SHARED).apply { mkdirs() }
-        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-        shared.listFiles()?.filter { it.lastModified() < cutoff }?.forEach(File::deleteRecursively)
+        expiredShares(shared).forEach(File::deleteRecursively)
         val session = Files.createTempDirectory(shared.toPath(), "send-").toFile()
         val output = File(session, filename)
         try {
@@ -172,7 +171,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
     }
 
     fun clearCache(): Boolean {
-        val exports = listOf(SHARED, LEGACY_CLOUD_CACHE, PdfPreviews.DIRECTORY)
+        val exports = listOf(LEGACY_CLOUD_CACHE, PdfPreviews.DIRECTORY)
             .flatMap { File(cacheDir, it).listFiles().orEmpty().toList() }
         val staging = cacheDir.listFiles().orEmpty().filter {
             it.name.startsWith(EXPORT_TEMP) || it.name.startsWith("sky-capture-") ||
@@ -180,13 +179,18 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         }
         var removed = false
         var failed = false
-        val entries = exports + staging.filter(File::isFile)
+        val entries = exports + expiredShares(File(cacheDir, SHARED)) + staging.filter(File::isFile)
         for (file in entries) {
             if (file.deleteRecursively()) removed = true
             else if (file.exists()) failed = true
         }
         if (failed) throw IOException("Временные файлы не удалены")
         return removed
+    }
+
+    private fun expiredShares(shared: File): List<File> {
+        val cutoff = System.currentTimeMillis() - SHARE_RETENTION_MS
+        return shared.listFiles().orEmpty().filter { it.lastModified() < cutoff }
     }
 
     private fun writePdf(pages: List<Page>, options: ExportOptions, file: File, checkpoint: () -> Unit = {}) {
@@ -466,6 +470,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
 
     private companion object {
         const val SHARED = "shared"
+        const val SHARE_RETENTION_MS = 24 * 60 * 60 * 1000L
         const val LEGACY_CLOUD_CACHE = "cloud"
         const val EXPORT_TEMP = "sky-export-"
     }
