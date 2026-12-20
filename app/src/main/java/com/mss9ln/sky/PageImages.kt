@@ -30,13 +30,15 @@ internal object PageImages {
         applyFilter: Boolean = false,
         whiteBackground: Boolean = applyFilter,
         pdfCache: File? = null,
+        detailedPreview: Boolean = false,
         checkpoint: () -> Unit = {},
     ): Bitmap {
         checkpoint()
         val perspective = page.perspective
         val rectangular = perspective == null && page.bookCurve == null
-        // A cropped thumbnail needs pixels from the selected area, not a crop of a full-page thumbnail.
-        val detailed = edge >= NORMAL_EXPORT_EDGE || (rectangular && (page.region != Crop.Full || page.crop != Crop.Full))
+        // Keep enough pixels for the visible part of a cropped thumbnail.
+        val cropped = perspective != null || page.region != Crop.Full || page.crop != Crop.Full
+        val detailed = edge >= NORMAL_EXPORT_EDGE || (detailedPreview && cropped)
         val directCrop = detailed && rectangular
         val rotateAtSource = directCrop || (page.region == Crop.Full && page.bookCurve == null && (detailed || page.pdfIndex == null))
         val sourceTurns = if (rotateAtSource) page.turns else 0
@@ -49,7 +51,10 @@ internal object PageImages {
         }
         val perspectiveFrame = if (page.region == Crop.Full) sourceCrop else Crop.Full
         val workingEdge: ((Int, Int) -> Int)? = if (detailed && !directCrop) {
-            { width, height -> neededEdge(width, height, edge, page, perspectiveFrame, if (rotateAtSource) 0 else page.turns) }
+            { width, height ->
+                val target = neededEdge(width, height, edge, page, perspectiveFrame, if (rotateAtSource) 0 else page.turns)
+                if (detailedPreview && edge < NORMAL_EXPORT_EDGE) minOf(target, edge * 3) else target
+            }
         } else null
         var bitmap = if (page.pdfIndex != null) {
             val preview = pdfCache?.let { PdfPreviews.open(file, page.pdfIndex, it, checkpoint) }

@@ -131,7 +131,9 @@ internal fun pageBitmap(file: File, page: Page, edge: Int): State<Result<Bitmap>
             val render = withContext(PreviewDispatcher) {
                 try {
                     val context = currentCoroutineContext()
-                    Result.success(PageImages.render(file, page, edge, pdfCache = cache, checkpoint = context::ensureActive))
+                    Result.success(PageImages.render(
+                        file, page, edge, pdfCache = cache, detailedPreview = true, checkpoint = context::ensureActive,
+                    ))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
