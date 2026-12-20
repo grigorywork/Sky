@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,10 +50,14 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
     var imageSize by remember(file, page.id) { mutableStateOf(IntSize.Zero) }
     var renderEdge by remember(page.id, file) { mutableIntStateOf(0) }
     val screenEdge = maxOf(viewport.width, viewport.height)
-    val zoomStep = when {
-        zoom >= 2.6f -> 3
-        zoom >= 1.55f -> 2
-        else -> 1
+    val zoomStep by remember(page.id) {
+        derivedStateOf {
+            when {
+                zoom >= 2.6f -> 3
+                zoom >= 1.55f -> 2
+                else -> 1
+            }
+        }
     }
     val requestedEdge = ((screenEdge + 127) / 128 * 128 * zoomStep).coerceIn(768, 2_800)
     LaunchedEffect(screenEdge > 0, requestedEdge) {

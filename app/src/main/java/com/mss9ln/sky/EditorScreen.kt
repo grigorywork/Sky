@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -664,6 +665,7 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
             val lastIndex by rememberUpdatedState(model.pages.lastIndex)
             val scope = rememberCoroutineScope()
             var offset by remember(page.id) { mutableFloatStateOf(0f) }
+            val lifted by remember(page.id) { derivedStateOf { offset != 0f } }
             var settling by remember(page.id) { mutableStateOf(false) }
             var settleJob by remember(page.id) { mutableStateOf<Job?>(null) }
             fun settle() {
@@ -684,7 +686,7 @@ private fun PageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
                     placementSpec = if (settling) null else tween(200, easing = FastOutSlowInEasing),
                     fadeOutSpec = tween(140),
                 )
-                    .size(ThumbnailWidth, ThumbnailHeight).zIndex(if (offset == 0f) 0f else 1f)
+                    .size(ThumbnailWidth, ThumbnailHeight).zIndex(if (lifted) 1f else 0f)
                     .graphicsLayer { translationX = offset }.clip(frame)
                     .background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, outline, frame)
                     .semantics { contentDescription = "Страница " + (position + 1); this.selected = selected }
