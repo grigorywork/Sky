@@ -33,9 +33,11 @@ internal object PageImages {
         checkpoint: () -> Unit = {},
     ): Bitmap {
         checkpoint()
-        val detailed = edge >= NORMAL_EXPORT_EDGE
         val perspective = page.perspective
-        val directCrop = detailed && perspective == null && page.bookCurve == null
+        val rectangular = perspective == null && page.bookCurve == null
+        // A cropped thumbnail needs pixels from the selected area, not a crop of a full-page thumbnail.
+        val detailed = edge >= NORMAL_EXPORT_EDGE || (rectangular && (page.region != Crop.Full || page.crop != Crop.Full))
+        val directCrop = detailed && rectangular
         val rotateAtSource = directCrop || (page.region == Crop.Full && page.bookCurve == null && (detailed || page.pdfIndex == null))
         val sourceTurns = if (rotateAtSource) page.turns else 0
         val sourceCrop = when {
