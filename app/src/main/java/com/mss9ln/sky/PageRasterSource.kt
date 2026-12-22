@@ -28,6 +28,9 @@ internal object PageRasterSource {
     fun readPhoto(file: File, edge: Int, turns: Int): Bitmap =
         decodePhoto(file, bounds(file), edge).transformRaster(photoTransform(file, turns))
 
+    fun readCapturePreview(file: File, edge: Int): Bitmap =
+        decodePhoto(file, bounds(file), edge, sampleEdge = edge * 5 / 6).transformRaster(photoTransform(file, 0))
+
     fun canReadPreview(file: File, options: BitmapFactory.Options): Boolean = try {
         decodePhoto(file, options, 480).recycle()
         true
@@ -88,12 +91,13 @@ internal object PageRasterSource {
         options: BitmapFactory.Options,
         edge: Int,
         pixelLimit: Long = MAX_RASTER_PIXELS,
+        sampleEdge: Int = edge,
     ): Bitmap {
         options.inJustDecodeBounds = false
         val longest = max(options.outWidth, options.outHeight)
         val pixels = options.outWidth.toLong() * options.outHeight
         var sample = 1
-        while (longest / sample >= 2L * edge || pixels / sample / sample > pixelLimit) sample *= 2
+        while (longest / sample >= 2L * sampleEdge || pixels / sample / sample > pixelLimit) sample *= 2
         options.inSampleSize = sample
         val sampledLongest = ((longest.toLong() + options.inSampleSize - 1) / options.inSampleSize).toInt()
         if (sampledLongest > edge) {

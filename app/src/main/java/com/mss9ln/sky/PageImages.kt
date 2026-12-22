@@ -108,10 +108,17 @@ internal object PageImages {
             file, page.copy(crop = Crop.Full, perspective = null, spots = emptyList(), marks = emptyList()), 224,
         )
         return try {
-            DocumentEdges.find(sampleLight(preview, preview.width, preview.height), preview.width, preview.height)
+            edges(preview)
         } finally {
             preview.recycle()
         }
+    }
+
+    fun edges(preview: Bitmap): PageQuad? {
+        val scale = minOf(1f, 224f / maxOf(preview.width, preview.height))
+        val width = (preview.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (preview.height * scale).roundToInt().coerceAtLeast(1)
+        return DocumentEdges.find(sampleLight(preview, width, height), width, height)
     }
 
     fun bookCurve(file: File, page: Page): BookCurve? {

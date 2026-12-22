@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import android.Manifest
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -131,31 +132,36 @@ internal fun CaptureScreen(
     val cameraReady = ready && !shotPending && !model.busy && review == null
     val gate = remember(chosen?.id, mode, model.preferences.autoShutter) { AutoCaptureGate() }
     val capture: () -> Unit = {
-        if (cameraReady && !shotPending && !lensSheet && !modeMenu) {
+        if (ready && !shotPending && !model.busy && model.captureReview == null && !lensSheet && !modeMenu) {
             shotMode = mode
             shotPending = preview?.capture() == true
         }
     }
 
-    LaunchedEffect(preview, cameraReady, mode, model.preferences.autoShutter, lensSheet, modeMenu) {
+    val autoCapture = model.preferences.autoShutter && model.canSwitchCaptureMode
+    LaunchedEffect(preview, cameraReady, gate, autoCapture, lensSheet, modeMenu) {
         val camera = preview ?: return@LaunchedEffect
-        if (!cameraReady || !model.preferences.autoShutter || !model.canSwitchCaptureMode ||
-            lensSheet || modeMenu || (mode != CaptureMode.PAGE && mode != CaptureMode.CARD)
-        ) return@LaunchedEffect
-        while (isActive) {
-            delay(340)
-            val bitmap = runCatching { camera.analysisFrame() }.getOrNull() ?: continue
-            val sample = try {
-                withContext(Dispatchers.Default) {
-                    CaptureSample.from(PageImages.frameLight(bitmap), bitmap.width, bitmap.height)
+        if (!cameraReady || !autoCapture || lensSheet || modeMenu) return@LaunchedEffect
+        var bitmap: Bitmap? = null
+        var lastFrame = 0L
+        try {
+            while (isActive) {
+                delay(340)
+                val frameNumber = camera.frameNumber
+                if (frameNumber == lastFrame || shotPending || model.busy || model.captureReview != null) continue
+                lastFrame = frameNumber
+                val frame = runCatching { camera.analysisFrame(bitmap) }.getOrNull() ?: continue
+                if (frame !== bitmap) {
+                    bitmap?.recycle()
+                    bitmap = frame
                 }
-            } finally {
-                bitmap.recycle()
+                val sample = withContext(Dispatchers.Default) {
+                    CaptureSample.from(PageImages.frameLight(frame), frame.width, frame.height)
+                }
+                if (gate.ready(sample)) capture()
             }
-            if (gate.ready(sample)) {
-                capture()
-                break
-            }
+        } finally {
+            bitmap?.recycle()
         }
     }
 
@@ -180,8 +186,7 @@ internal fun CaptureScreen(
                     onError = { error = it },
                     onPhoto = { file ->
                         shotPending = false
-                        gate.noteCapture()
-                        model.captured(file, shotMode)
+                        model.captured(file, shotMode, onSaved = gate::noteCapture, onFailed = gate::retry)
                     },
                     onTorch = { torch = it },
                     onCaptureFailed = {
@@ -194,11 +199,9 @@ internal fun CaptureScreen(
         if (allowed && ready && review == null) CaptureGuides(model.preferences.guides, book)
 
         if (review != null) {
-            val result by pageBitmap(model.source(review.page), review.page, 1100)
-            val bitmap = result?.getOrNull()
-            val reveal = remember(review.page.id) { Animatable(0f) }
-            LaunchedEffect(review.page.id, result) {
-                if (result == null) return@LaunchedEffect
+            val bitmap = review.image
+            val reveal = remember(review.pageId) { Animatable(0f) }
+            LaunchedEffect(review.pageId) {
                 if (bitmap != null) {
                     val systemScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
                     val reviewMotion = object : MotionDurationScale {
@@ -219,7 +222,7 @@ internal fun CaptureScreen(
                         }
                     }
                 }
-                model.finishCaptureReview(review.page.id)
+                model.finishCaptureReview(review.pageId)
             }
             if (bitmap != null) {
                 val blurred by produceState(false, bitmap) {

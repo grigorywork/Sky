@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.util.UUID
 
 internal class DocumentStore(directory: File) {
@@ -144,7 +145,12 @@ internal class DocumentStore(directory: File) {
     fun capture(file: File, book: Boolean): List<Page> {
         val original = newSource()
         try {
-            file.inputStream().use { copyOriginal(it, original) }
+            if (!ImageContainer.complete(file, "image/jpeg")) throw ImportError("Снимок записан не полностью")
+            if (file.renameTo(original)) {
+                RandomAccessFile(original, "rw").use { it.fd.sync() }
+            } else {
+                file.inputStream().use { copyOriginal(it, original) }
+            }
             index.syncSources()
             return capturedPages(original.name, book)
         } catch (error: Exception) {

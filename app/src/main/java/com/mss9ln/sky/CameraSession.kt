@@ -26,7 +26,6 @@ import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
 import java.io.File
-import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -65,6 +64,8 @@ internal class CameraPreview(
     private var worker: CameraSession? = null
     private var shotRequested = false
     private var retries = 0
+    var frameNumber = 0L
+        private set
     private val reconnect = Runnable {
         if (running && isAvailable) surfaceTexture?.let(::start)
     }
@@ -86,9 +87,8 @@ internal class CameraPreview(
     fun capture(): Boolean {
         val active = worker ?: return false
         if (shotRequested) return false
-        shotRequested = true
-        active.capture(rotationDegrees(display?.rotation ?: Surface.ROTATION_0))
-        return true
+        shotRequested = active.capture(rotationDegrees(display?.rotation ?: Surface.ROTATION_0))
+        return shotRequested
     }
 
     fun setTorch(enabled: Boolean) {
@@ -98,11 +98,17 @@ internal class CameraPreview(
         }
     }
 
-    fun analysisFrame(): Bitmap? {
+    fun analysisFrame(previous: Bitmap?): Bitmap? {
         if (!running || !isAvailable || width <= 0 || height <= 0) return null
         // Keep enough pixels across the sheet even in a narrow portrait preview.
         val scale = 224f / maxOf(width, height)
-        return getBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
+        val sampleWidth = (width * scale).roundToInt().coerceAtLeast(1)
+        val sampleHeight = (height * scale).roundToInt().coerceAtLeast(1)
+        return if (previous != null && previous.width == sampleWidth && previous.height == sampleHeight) {
+            getBitmap(previous)
+        } else {
+            getBitmap(sampleWidth, sampleHeight)
+        }
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -118,7 +124,9 @@ internal class CameraPreview(
         return !CameraQueue.releaseAfterClose(surface)
     }
 
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        frameNumber++
+    }
 
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
@@ -435,11 +443,16 @@ private class CameraSession(
         }
     }
 
-    fun capture(deviceRotation: Int) {
-        handler.post {
-            val camera = device ?: return@post
-            val active = session ?: return@post
-            if (imageReader == null || capturing || closed.get()) return@post
+    fun capture(deviceRotation: Int): Boolean {
+        if (!::handler.isInitialized || closed.get()) return false
+        return handler.post {
+            if (closed.get()) return@post
+            val camera = device
+            val active = session
+            if (camera == null || active == null || imageReader == null || capturing) {
+                main.post { if (!closed.get()) onCaptureFailed() }
+                return@post
+            }
             capturing = true
             captureOrientation = (lens.orientation - deviceRotation + 360) % 360
             val generation = ++captureGeneration
@@ -581,7 +594,6 @@ private class CameraSession(
                 val photo = File.createTempFile("sky-capture-", ".jpg", application.cacheDir)
                 try {
                     image.writeCameraJpeg(photo, captureOrientation)
-                    if (!ImageContainer.complete(photo, "image/jpeg")) throw IOException("JPEG записан не полностью")
                     clearCapture()
                     main.post {
                         if (closed.get()) photo.delete()

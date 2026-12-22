@@ -6,6 +6,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -146,7 +147,7 @@ internal class SkyPreferences(application: Application) {
     }
 }
 
-internal data class CaptureReview(val page: Page, val returnToEditor: Boolean)
+internal data class CaptureReview(val pageId: String, val image: Bitmap?, val returnToEditor: Boolean)
 
 internal class EditUndo(
     val message: String,
@@ -429,9 +430,10 @@ internal class SkyViewModel(
         preferences.chooseMode(mode)
     }
 
-    fun captured(file: File, mode: CaptureMode) {
+    fun captured(file: File, mode: CaptureMode, onSaved: () -> Unit, onFailed: () -> Unit) {
         if (!canEdit() || captureReview != null) {
             file.delete()
+            onFailed()
             return
         }
         val replaceId = replacement
@@ -442,31 +444,40 @@ internal class SkyViewModel(
         val returnToEditor = replace || card && cardBackSide
         val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
         val gallery = preferences.galleryCopies
-        task("Фото не сохранилось") {
+        task("Фото не сохранилось", onError = onFailed) {
             var galleryInput: InputStream? = null
+            var preview: Bitmap? = null
             try {
                 val (next, images) = withContext(Dispatchers.IO) {
-                    val captured = store.capture(file, mode == CaptureMode.BOOK && !replace).map { page ->
-                        val corners = if (detect) runCatching { PageImages.edges(store.source(page), page) }.getOrNull() else null
-                        page.copy(
-                            perspective = corners,
-                            filter = if (mode == CaptureMode.BOARD) PageFilter.AUTO else PageFilter.ORIGINAL,
-                        )
+                    val captured = store.capture(file, mode == CaptureMode.BOOK && !replace)
+                    val source = store.source(captured.first())
+                    val frame = runCatching { PageRasterSource.readCapturePreview(source, 1100) }.getOrNull()
+                    preview = frame
+                    val processed = when {
+                        detect -> {
+                            val page = captured.single()
+                            val corners = runCatching {
+                                if (frame == null) PageImages.edges(source, page) else PageImages.edges(frame)
+                            }.getOrNull()
+                            listOf(page.copy(perspective = corners))
+                        }
+                        mode == CaptureMode.BOARD -> listOf(captured.single().copy(filter = PageFilter.AUTO))
+                        else -> captured
                     }
                     val result = if (replace) {
                         existing.map {
-                            if (it.id == replaceId) captured.single().copy(id = it.id, paperSize = it.paperSize)
+                            if (it.id == replaceId) processed.single().copy(id = it.id, paperSize = it.paperSize)
                             else it
                         }
                     } else {
-                        existing.withPagesAfter(anchor, captured)
+                        existing.withPagesAfter(anchor, processed)
                     }
-                    store.save(result, captured)
+                    store.save(result, processed)
                     if (gallery) {
                         // Hold the original open even if the user deletes its page before the gallery copy finishes.
-                        galleryInput = runCatching { store.source(captured.first()).inputStream() }.getOrNull()
+                        galleryInput = runCatching { source.inputStream() }.getOrNull()
                     }
-                    result to captured
+                    result to processed
                 }
                 val first = images.first()
                 pages = next
@@ -475,8 +486,10 @@ internal class SkyViewModel(
                 if (anchor != null && cameraInsertAfter == anchor) cameraInsertAfter = images.last().id
                 if (screen == SkyScreen.CAMERA) {
                     if (card) cardBackSide = !cardBackSide
-                    captureReview = CaptureReview(first.copy(region = Crop.Full, perspective = null), returnToEditor)
+                    captureReview = CaptureReview(first.id, preview, returnToEditor)
+                    preview = null
                 }
+                onSaved()
                 if (gallery) {
                     val input = galleryInput
                     if (input == null) message = "Копия в галерее не сохранилась" else {
@@ -485,6 +498,7 @@ internal class SkyViewModel(
                     }
                 }
             } finally {
+                preview?.recycle()
                 runCatching { galleryInput?.close() }
             }
         }
@@ -498,7 +512,7 @@ internal class SkyViewModel(
     }
 
     fun finishCaptureReview(id: String) {
-        val review = captureReview?.takeIf { it.page.id == id } ?: return
+        val review = captureReview?.takeIf { it.pageId == id } ?: return
         captureReview = null
         if (review.returnToEditor) show(SkyScreen.EDITOR)
     }
