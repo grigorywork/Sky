@@ -2,6 +2,8 @@ package com.mss9ln.sky
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.system.ErrnoException
+import android.system.Os
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
@@ -146,9 +148,7 @@ internal class DocumentStore(directory: File) {
         val original = newSource()
         try {
             if (!ImageContainer.complete(file, "image/jpeg")) throw ImportError("Снимок записан не полностью")
-            if (file.renameTo(original)) {
-                RandomAccessFile(original, "rw").use { it.fd.sync() }
-            } else {
+            if (!moveCapture(file, original)) {
                 file.inputStream().use { copyOriginal(it, original) }
             }
             index.syncSources()
@@ -159,6 +159,20 @@ internal class DocumentStore(directory: File) {
         } finally {
             file.delete()
         }
+    }
+
+    private fun moveCapture(file: File, original: File): Boolean = try {
+        RandomAccessFile(file, "rw").use { input ->
+            val group = Os.stat(sources.path).st_gid
+            // A file moved out of cache must have the same storage group as other originals.
+            if (Os.fstat(input.fd).st_gid != group) Os.fchown(input.fd, -1, group)
+            input.fd.sync()
+        }
+        file.renameTo(original)
+    } catch (_: ErrnoException) {
+        false
+    } catch (_: IOException) {
+        false
     }
 
     fun import(resolver: ContentResolver, uris: List<Uri>): List<Page> {
