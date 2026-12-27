@@ -229,29 +229,42 @@ private fun mix(start: Float, end: Float, fraction: Float) = start + (end - star
 internal class AutoCaptureGate {
     private var last: CaptureSample? = null
     private var captured: CaptureSample? = null
+    private var stableReference: CaptureSample? = null
     private var stable = 0
     private var missing = 0
 
     fun ready(sample: CaptureSample): Boolean {
         if (sample.outline == null) {
-            last = null
-            stable = 0
+            resetStability()
             if (++missing >= 3) captured = null
             return false
         }
         missing = 0
-        stable = if (last?.let(sample::isStableSince) == true) stable + 1 else 1
+        // Compare with the start of the stable run so small movements cannot accumulate.
+        if (stableReference?.let(sample::isStableSince) != true) {
+            stableReference = sample
+            stable = 0
+        }
+        stable++
+        val previous = last
         last = sample
-        return stable >= 3 && captured?.samePage(sample) != true
+
+        if (stable < 3) return false
+        val previousCapture = captured ?: return true
+        // A single frame can make a thin stroke appear different as the viewfinder shifts.
+        return !previousCapture.samePage(sample) && previous?.let { !previousCapture.samePage(it) } == true
     }
 
     fun noteCapture() {
         captured = last
-        stable = 0
+        resetStability()
     }
 
-    fun retry() {
+    fun retry() = resetStability()
+
+    private fun resetStability() {
         last = null
+        stableReference = null
         stable = 0
     }
 }

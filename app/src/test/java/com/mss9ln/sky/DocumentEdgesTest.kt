@@ -182,27 +182,38 @@ class DocumentEdgesTest {
     fun autoCaptureIgnoresAStrongShadowOnTheSamePage() =
         checkAutoCapturePageChange("capture-uneven-light.gray.gz")
 
-    private fun checkAutoCapturePageChange(fixture: String) {
-        val frameWidth = 112
-        val frameHeight = 224
+    @Test
+    fun autoCaptureConfirmsAChangedBoardAcrossFrames() {
+        val frames = captureFixture("capture-board-jitter.gray.gz", 224, 168, 5)
+        val gate = AutoCaptureGate()
+        repeat(2) { assertFalse(gate.ready(frames.first())) }
+        assertTrue(gate.ready(frames.first()))
+        gate.noteCapture()
+
+        frames.subList(1, 4).forEach { assertFalse(gate.ready(it)) }
+        repeat(2) { assertFalse(gate.ready(frames.last())) }
+        assertTrue(gate.ready(frames.last()))
+    }
+
+    private fun captureFixture(fixture: String, frameWidth: Int, frameHeight: Int, count: Int): List<CaptureSample> {
         val framePixels = frameWidth * frameHeight
         val recording = checkNotNull(javaClass.getResourceAsStream("/$fixture"))
         val frames = GZIPInputStream(recording).use { it.readBytes() }
-        assertEquals(3 * framePixels, frames.size)
-        fun frame(index: Int): CaptureSample {
+        assertEquals(count * framePixels, frames.size)
+        return List(count) { index ->
             val pixels = IntArray(framePixels) { frames[index * framePixels + it].toInt() and 255 }
-            return CaptureSample.from(pixels, frameWidth, frameHeight).also { checkNotNull(it.outline) }
+            CaptureSample.from(pixels, frameWidth, frameHeight).also { checkNotNull(it.outline) }
         }
+    }
 
+    private fun checkAutoCapturePageChange(fixture: String) {
+        val (original, samePage, replacement) = captureFixture(fixture, 112, 224, 3)
         val gate = AutoCaptureGate()
-        val original = frame(0)
         repeat(2) { assertFalse(gate.ready(original)) }
         assertTrue(gate.ready(original))
         gate.noteCapture()
 
-        val samePage = frame(1)
         repeat(5) { assertFalse(gate.ready(samePage)) }
-        val replacement = frame(2)
         repeat(2) { assertFalse(gate.ready(replacement)) }
         assertTrue(gate.ready(replacement))
     }
