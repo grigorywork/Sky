@@ -3,15 +3,14 @@ package com.mss9ln.sky
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
+import android.view.animation.DecelerateInterpolator
 import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 private val CAMERA_RETRY_DELAYS_MS = longArrayOf(500, 1_500, 3_000, 6_000)
 
@@ -37,6 +36,7 @@ internal class CameraPreview(
     private var worker: CameraSession? = null
     private var shotRequested = false
     private var retries = 0
+    private var showFirstFrame = true
     var frameNumber = 0L
         private set
     private val reconnect = Runnable {
@@ -44,6 +44,7 @@ internal class CameraPreview(
     }
 
     init {
+        alpha = .18f
         surfaceTextureListener = this
     }
 
@@ -71,17 +72,10 @@ internal class CameraPreview(
         }
     }
 
-    fun analysisFrame(previous: Bitmap?): Bitmap? {
+    fun analysisTarget(transform: Matrix): AnalysisTarget? {
         if (!running || !isAvailable || width <= 0 || height <= 0) return null
-        // Keep enough pixels across the sheet even in a narrow portrait preview.
-        val scale = 224f / maxOf(width, height)
-        val sampleWidth = (width * scale).roundToInt().coerceAtLeast(1)
-        val sampleHeight = (height * scale).roundToInt().coerceAtLeast(1)
-        return if (previous != null && previous.width == sampleWidth && previous.height == sampleHeight) {
-            getBitmap(previous)
-        } else {
-            getBitmap(sampleWidth, sampleHeight)
-        }
+        val surface = worker?.previewSurface ?: return null
+        return AnalysisTarget(surface, width, height, getTransform(transform))
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -99,10 +93,17 @@ internal class CameraPreview(
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
         frameNumber++
+        if (showFirstFrame && worker != null) {
+            showFirstFrame = false
+            animate().alpha(1f).setDuration(170).setInterpolator(DecelerateInterpolator()).start()
+        }
     }
 
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
+        animate().cancel()
+        alpha = .18f
+        showFirstFrame = true
         configureTransform()
         val owner = WeakReference(this)
         lateinit var next: CameraSession

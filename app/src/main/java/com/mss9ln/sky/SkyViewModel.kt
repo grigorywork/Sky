@@ -451,7 +451,9 @@ internal class SkyViewModel(
                 val (next, images) = withContext(Dispatchers.IO) {
                     val captured = store.capture(file, mode == CaptureMode.BOOK && !replace)
                     val source = store.source(captured.first())
-                    val frame = runCatching { PageRasterSource.readCapturePreview(source, 1100) }.getOrNull()
+                    val frame = runCatching {
+                        PageRasterSource.readCapturePreview(source, 1100).also(Bitmap::prepareToDraw)
+                    }.getOrNull()
                     preview = frame
                     val processed = when {
                         detect -> {

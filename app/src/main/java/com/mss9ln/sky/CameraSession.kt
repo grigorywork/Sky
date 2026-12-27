@@ -108,7 +108,9 @@ internal class CameraSession(
     private val meteringTimeout = Runnable(::finishMetering)
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
-    private var previewSurface: Surface? = null
+    @Volatile
+    var previewSurface: Surface? = null
+        private set
     private var imageReader: ImageReader? = null
     private var torch = false
 

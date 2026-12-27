@@ -1,7 +1,6 @@
 package com.mss9ln.sky
 
 import android.Manifest
-import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -74,10 +73,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,9 +123,7 @@ internal fun CaptureScreen(
     LaunchedEffect(preview, cameraReady, gate, autoCapture, lensSheet, modeMenu) {
         val camera = preview ?: return@LaunchedEffect
         if (!cameraReady || !autoCapture || lensSheet || modeMenu) return@LaunchedEffect
-        val workspace = DocumentEdges.Workspace()
-        var pixels = IntArray(0)
-        var bitmap: Bitmap? = null
+        val analysis = CameraAnalysis()
         var lastFrame = 0L
         try {
             while (isActive) {
@@ -136,21 +131,11 @@ internal fun CaptureScreen(
                 val frameNumber = camera.frameNumber
                 if (frameNumber == lastFrame || shotPending || model.busy || model.captureReview != null) continue
                 lastFrame = frameNumber
-                val frame = runCatching { camera.analysisFrame(bitmap) }.getOrNull() ?: continue
-                if (frame !== bitmap) {
-                    bitmap?.recycle()
-                    bitmap = frame
-                }
-                val sample = withContext(Dispatchers.Default) {
-                    val width = frame.width
-                    val height = frame.height
-                    if (pixels.size != width * height) pixels = IntArray(width * height)
-                    CaptureSample.from(PageImages.frameLight(frame, pixels), width, height, workspace)
-                }
+                val sample = analysis.sample(camera) ?: continue
                 if (gate.ready(sample)) capture()
             }
         } finally {
-            bitmap?.recycle()
+            analysis.close()
         }
     }
 
@@ -185,7 +170,7 @@ internal fun CaptureScreen(
                 )
             }
         }
-        if (allowed && ready && review == null) CaptureGuides(model.preferences.guides, book)
+        if (allowed && ready) CaptureGuides(model.preferences.guides, book)
 
         if (review != null) CaptureReviewOverlay(review, model::finishCaptureReview)
 
