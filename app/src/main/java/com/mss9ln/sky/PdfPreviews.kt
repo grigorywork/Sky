@@ -12,12 +12,16 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 internal object PdfPreviews {
     const val DIRECTORY = "pdf-previews"
     private const val MAX_FILES = 12
     private const val MAX_BYTES = 64L * 1024 * 1024
+    private const val PREPARATION_CHECK_MS = 40L
     private val cacheExtensions = setOf("pdf", "plain", "pages")
+    private val preparationLock = ReentrantLock()
 
     data class Source(val descriptor: ParcelFileDescriptor, val pageIndex: Int)
 
@@ -33,12 +37,15 @@ internal object PdfPreviews {
                 if (cached.file == file) throw error
             }
         }
-        // A cached file can be evicted before it opens. Recheck under the preparation lock.
-        return synchronized(this) {
+        // A canceled page must release its preview worker even when another document is preparing.
+        // Recheck the cache under the lock in case an entry was evicted before it opened.
+        checkpoint()
+        while (!preparationLock.tryLock(PREPARATION_CHECK_MS, TimeUnit.MILLISECONDS)) checkpoint()
+        try {
             val preview = prepare(file, requested, cache, directory, checkpoint)
             try {
                 checkpoint()
-                try {
+                return try {
                     preview.open()
                 } catch (error: FileNotFoundException) {
                     if (preview.file == file) throw error
@@ -47,6 +54,8 @@ internal object PdfPreviews {
             } finally {
                 if (preview.temporary) preview.file.delete()
             }
+        } finally {
+            preparationLock.unlock()
         }
     }
 
