@@ -9,6 +9,8 @@ private const val PAGE_GRID_SIDE = CONTENT_PATCHES * SAMPLES_PER_SIDE
 private const val DOCUMENT_INSET = .035f
 private const val MATCH_RADIUS = 2
 private const val MATCH_TOLERANCE = 36
+private const val LAYOUT_CHANGE_PATCHES = 14
+private const val MAX_LAYOUT_DIFFERENCE_PERCENT = 42
 
 internal class CaptureSample private constructor(
     val outline: PageQuad?,
@@ -25,16 +27,18 @@ internal class CaptureSample private constructor(
     fun samePage(other: CaptureSample): Boolean {
         if (outline == null || other.outline == null) return false
         var changed = 0
+        var largeChange = false
         for (index in contrast.indices) {
             val difference = abs(contrast[index] - other.contrast[index])
             if (difference > 30) changed++
-            if (difference >= 80 || changed >= 3) {
-                val offset = medianExposureDifference(pageLight, other.pageLight)
-                return !hasUnmatchedContent(pageLight, other.pageLight, offset) &&
-                    !hasUnmatchedContent(other.pageLight, pageLight, -offset)
-            }
+            if (difference >= 80) largeChange = true
         }
-        return true
+        if (changed < 3 && !largeChange) return true
+        val offset = medianExposureDifference(pageLight, other.pageLight)
+        if (hasUnmatchedContent(pageLight, other.pageLight, offset) ||
+            hasUnmatchedContent(other.pageLight, pageLight, -offset)
+        ) return false
+        return changed < LAYOUT_CHANGE_PATCHES || hasMatchingLayout(pageLight, other.pageLight)
     }
 
     companion object {
@@ -129,6 +133,64 @@ private fun hasUnmatchedContent(reference: IntArray, current: IntArray, exposure
         if (unmatched >= 18 || strongDifference >= 110) return true
     }
     return false
+}
+
+private const val INK_WINDOW_RADIUS = 3
+private const val LAYOUT_MARGIN = MATCH_RADIUS + INK_WINDOW_RADIUS
+private const val INK_WINDOW_SIDE = 2 * INK_WINDOW_RADIUS + 1
+private const val INK_WINDOW_AREA = INK_WINDOW_SIDE * INK_WINDOW_SIDE
+private const val INK_NOISE_FLOOR = 4
+
+private fun hasMatchingLayout(before: IntArray, after: IntArray): Boolean {
+    val reference = localInk(before)
+    val current = localInk(after)
+    val interior = LAYOUT_MARGIN until PAGE_GRID_SIDE - LAYOUT_MARGIN
+    // Match one page-wide offset. Letting individual strokes shift freely can confuse two printed pages.
+    for (dy in -MATCH_RADIUS..MATCH_RADIUS) {
+        for (dx in -MATCH_RADIUS..MATCH_RADIUS) {
+            var difference = 0
+            var totalInk = 0
+            for (y in interior) {
+                val first = y * PAGE_GRID_SIDE
+                val second = (y + dy) * PAGE_GRID_SIDE + dx
+                for (x in interior) {
+                    val original = reference[first + x]
+                    val shifted = current[second + x]
+                    difference += abs(original - shifted)
+                    totalInk += original + shifted
+                }
+            }
+            if (difference * 100L <= totalInk.toLong() * MAX_LAYOUT_DIFFERENCE_PERCENT) return true
+        }
+    }
+    return false
+}
+
+private fun localInk(light: IntArray): IntArray {
+    val stride = PAGE_GRID_SIDE + 1
+    val sums = IntArray(stride * stride)
+    for (y in 0 until PAGE_GRID_SIDE) {
+        var rowTotal = 0
+        for (x in 0 until PAGE_GRID_SIDE) {
+            rowTotal += light[y * PAGE_GRID_SIDE + x]
+            sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + rowTotal
+        }
+    }
+    val ink = IntArray(light.size)
+    val interior = INK_WINDOW_RADIUS until PAGE_GRID_SIDE - INK_WINDOW_RADIUS
+    for (y in interior) {
+        val top = (y - INK_WINDOW_RADIUS) * stride
+        val bottom = (y + INK_WINDOW_RADIUS + 1) * stride
+        for (x in interior) {
+            val left = x - INK_WINDOW_RADIUS
+            val right = x + INK_WINDOW_RADIUS + 1
+            val localTotal = sums[bottom + right] - sums[top + right] - sums[bottom + left] + sums[top + left]
+            val index = y * PAGE_GRID_SIDE + x
+            // Use contrast against the nearby paper to make the match independent of exposure.
+            ink[index] = (localTotal - (light[index] + INK_NOISE_FLOOR) * INK_WINDOW_AREA).coerceAtLeast(0)
+        }
+    }
+    return ink
 }
 
 private fun mix(start: Float, end: Float, fraction: Float) = start + (end - start) * fraction

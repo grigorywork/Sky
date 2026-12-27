@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import javax.imageio.ImageIO
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -140,6 +141,28 @@ class DocumentEdgesTest {
         val revision = frame(revised = true)
         repeat(2) { assertFalse(gate.ready(revision)) }
         assertTrue(gate.ready(revision))
+    }
+
+    @Test
+    fun autoCaptureRecognizesAReplacementWithTheSamePrintedTemplate() {
+        val strip = checkNotNull(javaClass.getResourceAsStream("/capture-page-replacement.png")).use { ImageIO.read(it) }
+        val frameWidth = strip.width / 3
+        fun frame(index: Int): CaptureSample {
+            val pixels = strip.raster.getSamples(index * frameWidth, 0, frameWidth, strip.height, 0, null as IntArray?)
+            return CaptureSample.from(pixels, frameWidth, strip.height).also { checkNotNull(it.outline) }
+        }
+
+        val gate = AutoCaptureGate()
+        val original = frame(0)
+        repeat(2) { assertFalse(gate.ready(original)) }
+        assertTrue(gate.ready(original))
+        gate.noteCapture()
+
+        val shifted = frame(1)
+        repeat(5) { assertFalse(gate.ready(shifted)) }
+        val replacement = frame(2)
+        repeat(2) { assertFalse(gate.ready(replacement)) }
+        assertTrue(gate.ready(replacement))
     }
 
     @Test
