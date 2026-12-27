@@ -82,7 +82,10 @@ internal fun EditorScreen(
     val selectedIndex = model.pages.indexOfFirst { it.id == model.selection }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val fontScale = LocalDensity.current.fontScale
+        val density = LocalDensity.current
+        val fontScale = density.fontScale
+        val editorEdge = maxOf(maxWidth, maxHeight)
+        val previewEdge = with(density) { editorEdge.roundToPx() }
         val condensed = maxWidth < 320.dp || fontScale > 1.35f
         // Let expanded tools scroll on narrow screens and with large text, keeping room for the preview.
         val compact = condensed || maxHeight < 560.dp
@@ -160,7 +163,7 @@ internal fun EditorScreen(
                         key(model.activeDraft) {
                             EditorPagePreview(
                                 model.source(page), page,
-                                with(LocalDensity.current) { maxOf(maxWidth, maxHeight).roundToPx() },
+                                previewEdge,
                                 (if (compact) Modifier.height(compactPreviewHeight) else Modifier.weight(1f)).fillMaxWidth(),
                             )
                         }
