@@ -84,10 +84,10 @@ internal fun EditorScreen(
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val fontScale = LocalDensity.current.fontScale
         val condensed = maxWidth < 320.dp || fontScale > 1.35f
-        // Keep one layout while editing tools open so the preview does not jump into a scroll container.
-        val compact = maxHeight < 560.dp || (condensed && maxHeight < 600.dp)
+        // Let expanded tools scroll on narrow screens and with large text, keeping room for the preview.
+        val compact = condensed || maxHeight < 560.dp
         // Reserve room for the tool toggle, page strip and fixed top and bottom bars.
-        val compactPreviewHeight = (maxHeight - 176.dp - EditorPageStripHeight).coerceIn(112.dp, 294.dp)
+        val compactPreviewHeight = (maxHeight - 176.dp - EditorPageStripHeight).coerceAtLeast(112.dp)
         val multiplePages = model.pages.size > 1
         val actionSpacing = when {
             maxWidth < 288.dp -> 0.dp
