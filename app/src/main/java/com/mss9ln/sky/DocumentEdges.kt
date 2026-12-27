@@ -40,16 +40,40 @@ internal data class PageQuad(
 internal object DocumentEdges {
     private data class Pixel(val x: Int, val y: Int)
 
-    fun find(light: IntArray, width: Int, height: Int): PageQuad? {
-        if (width < 16 || height < 16) return null
-        require(light.size == width * height)
-        val threshold = separation(light) ?: return null
-        val queue = IntArray(light.size)
-        val neighbors = IntArray(4)
+    fun find(light: IntArray, width: Int, height: Int): PageQuad? =
+        Workspace().find(light, width, height)
+
+    class Workspace {
+        private var queue = IntArray(0)
+        private var visited = BooleanArray(0)
+        private val neighbors = IntArray(4)
+
+        fun find(light: IntArray, width: Int, height: Int): PageQuad? {
+            if (width < 16 || height < 16) return null
+            require(light.size == width * height)
+            val threshold = separation(light) ?: return null
+            if (queue.size == light.size) {
+                visited.fill(false)
+            } else {
+                queue = IntArray(light.size)
+                visited = BooleanArray(light.size)
+            }
+            return findOutline(light, width, height, threshold, queue, visited, neighbors)
+        }
+    }
+
+    private fun findOutline(
+        light: IntArray,
+        width: Int,
+        height: Int,
+        threshold: Int,
+        queue: IntArray,
+        visited: BooleanArray,
+        neighbors: IntArray,
+    ): PageQuad? {
         var best: List<Pixel>? = null
         var bestArea = 0f
         for (bright in listOf(true, false)) {
-            val visited = BooleanArray(light.size)
             for (start in light.indices) {
                 if (visited[start] || (light[start] > threshold) != bright) continue
                 var head = 0

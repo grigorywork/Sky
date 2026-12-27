@@ -26,6 +26,24 @@ class DocumentEdgesTest {
     }
 
     @Test
+    fun reusesTheCaptureWorkspaceAcrossFramesAndChangesInFrameSize() {
+        val workspace = DocumentEdges.Workspace()
+        val ordinary = sample(inverted = false)
+        val first = checkNotNull(workspace.find(ordinary, width, height))
+        val rotated = IntArray(ordinary.size) { index ->
+            ordinary[(height - 1 - index % height) * width + index / height]
+        }
+        assertEquals(DocumentEdges.find(rotated, height, width), workspace.find(rotated, height, width))
+        val paddedHeight = height + 12
+        val padded = IntArray(width * paddedHeight) { index -> ordinary.getOrElse(index) { ordinary.last() } }
+        assertEquals(DocumentEdges.find(padded, width, paddedHeight), workspace.find(padded, width, paddedHeight))
+        assertNull(workspace.find(IntArray(160 * 220) { 180 }, 160, 220))
+        val inverted = sample(inverted = true)
+        assertEquals(DocumentEdges.find(inverted, width, height), workspace.find(inverted, width, height))
+        assertEquals(first, workspace.find(ordinary, width, height))
+    }
+
+    @Test
     fun flatFramesAndRoundObjectsDoNotTriggerCapture() {
         assertNull(DocumentEdges.find(IntArray(width * height) { 220 }, width, height))
         val circle = IntArray(width * height) { index ->

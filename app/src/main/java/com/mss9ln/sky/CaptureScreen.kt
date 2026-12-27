@@ -126,6 +126,8 @@ internal fun CaptureScreen(
     LaunchedEffect(preview, cameraReady, gate, autoCapture, lensSheet, modeMenu) {
         val camera = preview ?: return@LaunchedEffect
         if (!cameraReady || !autoCapture || lensSheet || modeMenu) return@LaunchedEffect
+        val workspace = DocumentEdges.Workspace()
+        var pixels = IntArray(0)
         var bitmap: Bitmap? = null
         var lastFrame = 0L
         try {
@@ -140,7 +142,10 @@ internal fun CaptureScreen(
                     bitmap = frame
                 }
                 val sample = withContext(Dispatchers.Default) {
-                    CaptureSample.from(PageImages.frameLight(frame), frame.width, frame.height)
+                    val width = frame.width
+                    val height = frame.height
+                    if (pixels.size != width * height) pixels = IntArray(width * height)
+                    CaptureSample.from(PageImages.frameLight(frame, pixels), width, height, workspace)
                 }
                 if (gate.ready(sample)) capture()
             }

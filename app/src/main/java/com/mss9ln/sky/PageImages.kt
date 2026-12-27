@@ -182,7 +182,8 @@ internal object PageImages {
         return replaceWith(result)
     }
 
-    fun frameLight(bitmap: Bitmap): IntArray = sampleLight(bitmap, bitmap.width, bitmap.height)
+    fun frameLight(bitmap: Bitmap, pixels: IntArray = IntArray(bitmap.width * bitmap.height)): IntArray =
+        sampleLight(bitmap, bitmap.width, bitmap.height, pixels)
 
     fun mayBeBlurred(bitmap: Bitmap): Boolean {
         val scale = minOf(1f, 720f / maxOf(bitmap.width, bitmap.height))
@@ -288,8 +289,7 @@ internal object PageImages {
         }
     }
 
-    private fun sampleLight(bitmap: Bitmap, width: Int, height: Int): IntArray {
-        val pixels = IntArray(width * height)
+    private fun sampleLight(bitmap: Bitmap, width: Int, height: Int, pixels: IntArray = IntArray(width * height)): IntArray {
         val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
         try {
             scaled.getPixels(pixels, 0, width, 0, 0, width, height)

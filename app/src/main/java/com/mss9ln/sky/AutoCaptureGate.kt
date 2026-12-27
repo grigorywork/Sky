@@ -38,8 +38,13 @@ internal class CaptureSample private constructor(
     }
 
     companion object {
-        fun from(light: IntArray, width: Int, height: Int): CaptureSample {
-            val outline = DocumentEdges.find(light, width, height)
+        fun from(
+            light: IntArray,
+            width: Int,
+            height: Int,
+            workspace: DocumentEdges.Workspace = DocumentEdges.Workspace(),
+        ): CaptureSample {
+            val outline = workspace.find(light, width, height)
             val tones = IntArray(64) { index ->
                 val x = ((2 * (index % 8) + 1) * width / 16).coerceAtMost(width - 1)
                 val y = ((2 * (index / 8) + 1) * height / 16).coerceAtMost(height - 1)
