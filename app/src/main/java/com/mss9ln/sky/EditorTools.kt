@@ -2,6 +2,7 @@ package com.mss9ln.sky
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,15 +65,17 @@ internal fun EditorTools(
         mutableStateOf(emptyList<String>())
     }
     var confirmRemove by rememberSaveable(model.activeDraft) { mutableStateOf(false) }
+    val visibility = remember { MutableTransitionState(expanded) }.apply { targetState = expanded }
+    LaunchedEffect(visibility.currentState, visibility.isIdle) {
+        // Keep the selected tools visible until the panel finishes closing.
+        if (visibility.isIdle && !visibility.currentState) chosen = emptyList()
+    }
     val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
     val editingGroup = group.size > 1
     val arrow = animateFloatAsState(if (expanded) 180f else 0f, skyTween(PANEL_OPEN_MS), label = "Editing tools arrow")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SkyTonalButton(
-            onClick = {
-                if (expanded) chosen = emptyList()
-                model.toggleEditingTools()
-            },
+            onClick = model::toggleEditingTools,
             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
@@ -80,7 +85,7 @@ internal fun EditorTools(
             Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = arrow.value })
         }
         AnimatedVisibility(
-            visible = expanded,
+            visibleState = visibility,
             enter = skyOpenPanel(),
             exit = skyClosePanel(),
         ) {
