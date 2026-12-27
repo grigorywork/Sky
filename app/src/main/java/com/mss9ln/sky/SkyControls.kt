@@ -1,8 +1,6 @@
 package com.mss9ln.sky
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -17,10 +15,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -107,11 +103,5 @@ internal fun SkyTextButton(
 
 @Composable
 internal fun SkyMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val entry = remember { Animatable(0f) }
-    LaunchedEffect(expanded) {
-        entry.animateTo(if (expanded) 1f else 0f, skyTween(if (expanded) 150 else 75))
-    }
-    DropdownMenu(expanded, onDismissRequest) {
-        Column(Modifier.graphicsLayer { translationY = -4.dp.toPx() * (1f - entry.value) }, content = content)
-    }
+    DropdownMenu(expanded, onDismissRequest, content = content)
 }

@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -33,6 +34,18 @@ internal enum class PreviewRole {
     val dispatcher = Dispatchers.IO.limitedParallelism(1)
 }
 
+internal class EditorRasterCache {
+    private val cache = object : LruCache<Triple<File, Page, Int>, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: Triple<File, Page, Int>, value: Bitmap): Int = value.allocationByteCount
+    }
+
+    fun get(file: File, page: Page, edge: Int): Bitmap? = cache.get(Triple(file, page, edge))
+
+    fun put(file: File, page: Page, edge: Int, bitmap: Bitmap) {
+        if (bitmap.allocationByteCount <= cache.maxSize()) cache.put(Triple(file, page, edge), bitmap)
+    }
+}
+
 private suspend fun PreviewRole.decodeBitmap(create: suspend () -> Bitmap): Bitmap {
     var pending: Bitmap? = null
     try {
@@ -50,22 +63,32 @@ internal fun pageBitmap(
     page: Page,
     edge: Int,
     role: PreviewRole = PreviewRole.MAIN,
+    rasters: EditorRasterCache? = null,
 ): State<Result<Bitmap>?> {
     val cache = LocalContext.current.cacheDir
-    return key(file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, page.spots, page.bookCurve, page.marks) {
-        produceState<Result<Bitmap>?>(null, edge, cache, role) {
+    val rasterPage = remember(page) {
+        page.copy(id = "", filter = PageFilter.ORIGINAL, tones = ToneAdjustments.Neutral, paperSize = null)
+    }
+    return key(file, rasterPage) {
+        val cached = remember(edge, rasters) { rasters?.get(file, rasterPage, edge) }
+        produceState<Result<Bitmap>?>(cached?.let { Result.success(it) }, edge, cache, role, rasters) {
+            if (cached != null) {
+                value = Result.success(cached)
+                return@produceState
+            }
             val render = try {
                 Result.success(role.decodeBitmap {
                     val context = currentCoroutineContext()
                     PageImages.render(
-                        file, page, edge, pdfCache = cache, detailedPreview = true, checkpoint = context::ensureActive,
-                    )
+                        file, rasterPage, edge, pdfCache = cache, detailedPreview = true, checkpoint = context::ensureActive,
+                    ).also(Bitmap::prepareToDraw)
                 })
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 Result.failure(error)
             }
+            render.getOrNull()?.let { rasters?.put(file, rasterPage, edge, it) }
             if (render.isSuccess || value?.isSuccess != true) value = render
         }
     }
@@ -99,8 +122,11 @@ internal fun previewFrame(
     original: Boolean = false,
     beforeCleanup: Bitmap? = null,
     role: PreviewRole = PreviewRole.MAIN,
+    rasters: EditorRasterCache? = null,
 ): Result<PreviewFrame>? {
-    val result by pageBitmap(file, if (page.marks.isEmpty()) page else page.copy(marks = emptyList()), edge, role)
+    val result by pageBitmap(
+        file, if (page.marks.isEmpty()) page else page.copy(marks = emptyList()), edge, role, rasters,
+    )
     val bitmap = result?.getOrNull()
     val mono by key(bitmap, page.filter) {
         produceState<Bitmap?>(null) {
@@ -109,6 +135,7 @@ internal fun previewFrame(
                 role.decodeBitmap {
                     val context = currentCoroutineContext()
                     PageImages.monochrome(bitmap, whiteBackground = false, checkpoint = context::ensureActive)
+                        .also(Bitmap::prepareToDraw)
                 }
             } catch (error: CancellationException) {
                 throw error

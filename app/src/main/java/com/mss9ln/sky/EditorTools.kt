@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,7 +74,7 @@ internal fun EditorTools(
     val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
     val editingGroup = group.size > 1
     val arrow = animateFloatAsState(if (expanded) 180f else 0f, skyTween(PANEL_OPEN_MS), label = "Editing tools arrow")
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         SkyTonalButton(
             onClick = model::toggleEditingTools,
             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
@@ -89,7 +90,7 @@ internal fun EditorTools(
             enter = skyOpenPanel(),
             exit = skyClosePanel(),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (editingGroup) {
                     Text("Выбрано ${group.size}", Modifier.align(Alignment.CenterHorizontally))
                 } else {

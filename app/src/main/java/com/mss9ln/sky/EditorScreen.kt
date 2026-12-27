@@ -160,6 +160,7 @@ internal fun EditorScreen(
                         key(model.activeDraft) {
                             EditorPagePreview(
                                 model.source(page), page,
+                                with(LocalDensity.current) { maxOf(maxWidth, maxHeight).roundToPx() },
                                 (if (compact) Modifier.height(compactPreviewHeight) else Modifier.weight(1f)).fillMaxWidth(),
                             )
                         }

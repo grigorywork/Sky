@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -37,12 +38,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import java.io.File
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
+internal fun EditorPagePreview(file: File, page: Page, editorEdge: Int, modifier: Modifier) {
     var zoom by remember(page.id) { mutableFloatStateOf(1f) }
     var offset by remember(page.id) { mutableStateOf(Offset.Zero) }
     var original by remember(page.id) { mutableStateOf(false) }
@@ -56,9 +58,9 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
     }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var imageSize by remember(file, page.id) { mutableStateOf(IntSize.Zero) }
-    val screenEdge = maxOf(viewport.width, viewport.height)
-    val baseEdge = ((screenEdge + 127) / 128 * 128).coerceIn(768, 2_800)
-    var renderEdge by remember(page.id, file) { mutableIntStateOf(if (screenEdge == 0) 0 else baseEdge) }
+    val baseEdge = ((editorEdge + 127) / 128 * 128).coerceIn(768, 2_800)
+    var renderEdge by remember(page.id, file, baseEdge) { mutableIntStateOf(baseEdge) }
+    val rasters = remember { EditorRasterCache() }
     val zoomStep by remember(page.id) {
         derivedStateOf {
             when {
@@ -68,10 +70,12 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
             }
         }
     }
-    val requestedEdge = ((screenEdge + 127) / 128 * 128 * zoomStep).coerceIn(768, 2_800)
-    LaunchedEffect(screenEdge > 0, requestedEdge) {
-        if (screenEdge > 0 && requestedEdge > renderEdge) {
-            if (renderEdge != 0) delay(100)
+    val requestedEdge = (baseEdge * zoomStep).coerceAtMost(2_800)
+    // The tools panel changes the visible height on each frame. Render against the
+    // editor's stable bounds and keep gesture bounds independent of raster requests.
+    LaunchedEffect(requestedEdge) {
+        if (requestedEdge > renderEdge) {
+            delay(100)
             renderEdge = requestedEdge
         }
     }
@@ -79,8 +83,10 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
         zoom = (zoom * zoomChange).coerceIn(1f, 4f)
         offset = limitPan(offset + panChange, zoom, viewport, imageSize)
     }
-    LaunchedEffect(viewport, imageSize) {
-        offset = limitPan(offset, zoom, viewport, imageSize)
+    LaunchedEffect(page.id) {
+        snapshotFlow { viewport to imageSize }.collect { (size, image) ->
+            if (offset != Offset.Zero) offset = limitPan(offset, zoom, size, image)
+        }
     }
     Box(
         modifier.clipToBounds().onSizeChanged { viewport = it }
@@ -114,18 +120,18 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
                 }
             },
     ) {
-        val beforeCleanup = if (original && page.spots.isNotEmpty() && renderEdge > 0) {
-            val result by pageBitmap(file, page.copy(spots = emptyList(), marks = emptyList()), renderEdge)
+        val beforeCleanup = if (original && page.spots.isNotEmpty()) {
+            val result by pageBitmap(
+                file, page.copy(spots = emptyList(), marks = emptyList()), renderEdge, rasters = rasters,
+            )
             result?.getOrNull()
         } else null
         val comparing = original && (page.spots.isEmpty() || beforeCleanup != null)
-        if (renderEdge > 0) {
-            EditorPreviewMotion(
-                previewFrame(file, page, renderEdge, original = comparing, beforeCleanup = beforeCleanup),
-                imageTransform,
-                onImageSize = { imageSize = it },
-            )
-        }
+        EditorPreviewMotion(
+            previewFrame(file, page, renderEdge, original = comparing, beforeCleanup = beforeCleanup, rasters = rasters),
+            imageTransform,
+            onImageSize = { imageSize = it },
+        )
         if (comparing && imageSize != IntSize.Zero) {
             Text(
                 "До обработки",

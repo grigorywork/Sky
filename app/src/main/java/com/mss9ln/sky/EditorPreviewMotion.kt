@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
@@ -83,7 +84,10 @@ internal fun EditorPreviewMotion(
         }
         if (active != null) {
             // Fade in the whole viewport so pages with different aspect ratios blend without flashing.
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(backdrop)) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                alpha = reveal.value
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }.background(backdrop)) {
                 DrawPreviewFrame(active.frame, Modifier.fillMaxSize().then(active.transform))
             }
         } else if (failed || loading && showLoading) {
