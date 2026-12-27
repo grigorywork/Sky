@@ -5,9 +5,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,22 +45,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -81,14 +75,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-
-private const val REVIEW_LENGTH_MS = 2_000L
-private const val REVIEW_EXIT_MS = 150
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -193,55 +182,7 @@ internal fun CaptureScreen(
         }
         if (allowed && ready && review == null) CaptureGuides(model.preferences.guides, book)
 
-        if (review != null) {
-            val bitmap = review.image
-            val reveal = remember(review.pageId) { Animatable(0f) }
-            LaunchedEffect(review.pageId) {
-                if (bitmap != null) {
-                    val systemScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-                    val reviewMotion = object : MotionDurationScale {
-                        override val scaleFactor = systemScale.coerceIn(0f, 1f)
-                    }
-                    withContext(reviewMotion) {
-                        if (reviewMotion.scaleFactor == 0f) {
-                            reveal.snapTo(1f)
-                            delay(REVIEW_LENGTH_MS)
-                        } else {
-                            reveal.animateTo(1f, skyTween(120))
-                            val exit = (REVIEW_EXIT_MS * reviewMotion.scaleFactor).toLong()
-                            withTimeoutOrNull(REVIEW_LENGTH_MS) {
-                                delay(REVIEW_LENGTH_MS - exit)
-                                reveal.animateTo(0f, skyTween(REVIEW_EXIT_MS))
-                                awaitCancellation()
-                            }
-                        }
-                    }
-                }
-                model.finishCaptureReview(review.pageId)
-            }
-            if (bitmap != null) {
-                val blurred by produceState(false, bitmap) {
-                    value = withContext(Dispatchers.Default) { PageImages.mayBeBlurred(bitmap) }
-                }
-                Image(
-                    bitmap.asImageBitmap(), "Снимок",
-                    Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(Color.Black),
-                    contentScale = ContentScale.Fit,
-                )
-                if (blurred) {
-                    Text(
-                        "Возможен смаз",
-                        Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 58.dp)
-                            .graphicsLayer { alpha = reveal.value }
-                            .background(Color(0xE6223443), MaterialTheme.shapes.large)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-        }
+        if (review != null) CaptureReviewOverlay(review, model::finishCaptureReview)
 
         Row(
             Modifier.fillMaxWidth().graphicsLayer { alpha = .70f + .30f * controlsProgress() }
@@ -257,11 +198,14 @@ internal fun CaptureScreen(
             }
             Row {
                 if (chosen?.flash == true) {
+                    val touch = remember { MutableInteractionSource() }
                     FilledTonalIconToggleButton(
                         checked = torch,
                         onCheckedChange = { preview?.setTorch(it) },
                         enabled = cameraReady,
-                        modifier = Modifier.size(48.dp).semantics { contentDescription = "Подсветка" },
+                        modifier = Modifier.size(48.dp).skyPress(touch, cameraReady, pressedScale = .93f)
+                            .semantics { contentDescription = "Подсветка" },
+                        interactionSource = touch,
                     ) {
                         Icon(
                             painterResource(R.drawable.ic_torch),
