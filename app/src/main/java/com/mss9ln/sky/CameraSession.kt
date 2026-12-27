@@ -308,7 +308,7 @@ private class CameraSession(
             try {
                 texture.setDefaultBufferSize(lens.preview.width, lens.preview.height)
                 previewSurface = Surface(texture)
-                imageReader = imageReader(stillOutputs.next())
+                imageReader = checkNotNull(nextImageReader())
                 opening = true
                 application.getSystemService(CameraManager::class.java).openCamera(lens.cameraId, stateCallback, handler)
             } catch (error: Exception) {
@@ -321,10 +321,24 @@ private class CameraSession(
         }
     }
 
-    private fun imageReader(output: StillOutput): ImageReader =
-        ImageReader.newInstance(output.size.width, output.size.height, output.format, 2).apply {
-            setOnImageAvailableListener(::takeImage, handler)
+    private fun nextImageReader(): ImageReader? {
+        while (stillOutputs.hasNext()) {
+            val output = stillOutputs.next()
+            val reader = try {
+                ImageReader.newInstance(output.size.width, output.size.height, output.format, 2)
+            } catch (_: RuntimeException) {
+                // The runtime can reject a still size advertised by the camera.
+                continue
+            }
+            try {
+                reader.setOnImageAvailableListener(::takeImage, handler)
+                return reader
+            } catch (_: RuntimeException) {
+                reader.close()
+            }
         }
+        return null
+    }
 
     private val stateCallback = object : CameraDevice.StateCallback() {
         override fun onOpened(camera: CameraDevice) {
@@ -399,14 +413,14 @@ private class CameraSession(
 
     private fun retryConfiguration(camera: CameraDevice) {
         if (closed.get()) return
-        while (stillOutputs.hasNext()) {
-            val replacement = runCatching { imageReader(stillOutputs.next()) }.getOrNull() ?: continue
-            imageReader?.close()
-            imageReader = replacement
-            configure(camera)
+        val replacement = nextImageReader()
+        if (replacement == null) {
+            fail("Объектив недоступен")
             return
         }
-        fail("Объектив недоступен")
+        imageReader?.close()
+        imageReader = replacement
+        configure(camera)
     }
 
     private fun previewRequest(camera: CameraDevice, focusTrigger: Int? = null): CaptureRequest =
