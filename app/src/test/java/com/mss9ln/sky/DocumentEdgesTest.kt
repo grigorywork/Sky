@@ -73,6 +73,31 @@ class DocumentEdgesTest {
     }
 
     @Test
+    fun recognizesAnAlignedPrintedSheetWithInkNearTheEdge() {
+        val frameWidth = 128
+        val frameHeight = 224
+        val left = frameWidth / 7
+        val top = frameHeight / 7
+        val right = 6 * frameWidth / 7 - 1
+        val bottom = 6 * frameHeight / 7 - 1
+        val pixels = IntArray(frameWidth * frameHeight) { index ->
+            val x = index % frameWidth
+            val y = index / frameWidth
+            when {
+                x !in left..right || y !in top..bottom -> 32
+                x > left + 10 && x < 5 * frameWidth / 7 && y % 9 < 2 && x % 6 < 4 -> 55
+                else -> 224
+            }
+        }
+        val outline = checkNotNull(DocumentEdges.find(pixels, frameWidth, frameHeight))
+        val expected = listOf(left to top, right to top, right to bottom, left to bottom)
+        expected.zip(outline.corners).forEach { (point, actual) ->
+            assertEquals(point.first.toFloat(), actual.x * (frameWidth - 1), 2f)
+            assertEquals(point.second.toFloat(), actual.y * (frameHeight - 1), 2f)
+        }
+    }
+
+    @Test
     fun captureWaitsForStabilityAndDoesNotRepeatTheSamePage() {
         val sample = CaptureSample.from(sample(inverted = false), width, height)
         val gate = AutoCaptureGate()

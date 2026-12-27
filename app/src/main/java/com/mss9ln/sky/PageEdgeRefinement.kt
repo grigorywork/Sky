@@ -53,7 +53,11 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
         val far = IntArray(12)
         for (i in near.indices) {
             val point = side.at(.18 + .64 * (i + .5) / near.size)
-            near[i] = intensity(point, nx, ny, 1.5) - intensity(point, nx, ny, -2.25)
+            val outside = intensity(point, nx, ny, -2.25)
+            val inner = intensity(point, nx, ny, 1.5) - outside
+            val border = intensity(point, nx, ny, .25) - outside
+            // Printed strokes near an edge can obscure the deeper sample.
+            near[i] = if (abs(border) > abs(inner)) border else inner
             far[i] = intensity(point, nx, ny, 5.5) - intensity(point, nx, ny, -5.5)
         }
         near.sort()
