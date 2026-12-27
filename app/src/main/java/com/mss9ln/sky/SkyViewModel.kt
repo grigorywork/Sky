@@ -253,7 +253,7 @@ internal class SkyViewModel(
 
     fun source(page: Page) = store.source(page)
 
-    fun drafts(): List<DraftSummary> = draftLibrary.list()
+    suspend fun drafts(): List<DraftSummary> = withContext(Dispatchers.IO) { draftLibrary.list() }
 
     fun newDraft() = openDraft(null)
 

@@ -1,7 +1,9 @@
 package com.mss9ln.sky
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,11 +20,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,21 +36,44 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DraftPicker(
-    drafts: List<DraftSummary>,
+    loadDrafts: suspend () -> List<DraftSummary>,
     active: String,
     onDismiss: () -> Unit,
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
 ) {
+    val result by produceState<Result<List<DraftSummary>>?>(null, active) {
+        value = try {
+            Result.success(loadDrafts())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+    val drafts = result?.getOrNull()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Черновики", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
-            LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(drafts, key = DraftSummary::id) { draft ->
+            LazyColumn(
+                Modifier.animateContentSize(animationSpec = skyTween<IntSize>(150)).heightIn(max = 300.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (drafts == null) {
+                    item {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                            if (result?.isFailure == true) Text("Черновики недоступны")
+                            else LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                        }
+                    }
+                }
+                items(drafts.orEmpty(), key = DraftSummary::id) { draft ->
                     val chosen = draft.id == active
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))

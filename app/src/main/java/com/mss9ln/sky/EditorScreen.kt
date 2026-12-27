@@ -256,7 +256,7 @@ internal fun EditorScreen(
 
     if (draftsOpen && model.canSwitchDraft) {
         DraftPicker(
-            drafts = model.drafts(), active = model.activeDraft, onDismiss = { draftsOpen = false },
+            loadDrafts = model::drafts, active = model.activeDraft, onDismiss = { draftsOpen = false },
             onOpen = { id ->
                 draftsOpen = false
                 model.switchDraft(id)

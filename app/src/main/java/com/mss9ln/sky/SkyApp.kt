@@ -95,9 +95,10 @@ internal fun SkyApp(model: SkyViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var lensSheet by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(isDark, model.screen) {
+    val darkSystemBars = isDark || model.screen == SkyScreen.CAMERA
+    LaunchedEffect(context, darkSystemBars) {
         val transparent = android.graphics.Color.TRANSPARENT
-        val style = if (isDark || model.screen == SkyScreen.CAMERA) {
+        val style = if (darkSystemBars) {
             SystemBarStyle.dark(transparent)
         } else {
             SystemBarStyle.light(transparent, 0x66000000)
