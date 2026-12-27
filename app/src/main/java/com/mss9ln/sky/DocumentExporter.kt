@@ -388,8 +388,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         checkpoint: () -> Unit,
     ): PDPage {
         val highQuality = options.edge >= HIGH_EXPORT_EDGE
-        // Keep detail in rendered photos. PageImages still bounds the raster's pixel allocation.
-        val edge = if (highQuality && source.pdfIndex == null) HIGH_PHOTO_PDF_EDGE else options.edge
+        val edge = rasterExportEdge(source, options.edge)
         val image = PageImages.render(
             store.source(source), source, edge,
             applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint,
@@ -423,7 +422,7 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             return
         }
         val bitmap = PageImages.render(
-            source, page, edge,
+            source, page, rasterExportEdge(page, edge),
             applyFilter = true, whiteBackground = format == ExportFormat.JPEG,
             pdfCache = cacheDir,
         )
@@ -435,6 +434,10 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             bitmap.recycle()
         }
     }
+
+    // Keep detail in rendered photos. PageImages still bounds the raster's pixel allocation.
+    private fun rasterExportEdge(page: Page, edge: Int): Int =
+        if (edge >= HIGH_EXPORT_EDGE && page.pdfIndex == null) HIGH_PHOTO_RASTER_EDGE else edge
 
     private inline fun withTemporaryFile(directory: File = cacheDir, block: (File) -> Unit) {
         val file = File.createTempFile(EXPORT_TEMP, ".tmp", directory)
@@ -450,6 +453,6 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         const val SHARE_RETENTION_MS = 24 * 60 * 60 * 1000L
         const val LEGACY_CLOUD_CACHE = "cloud"
         const val EXPORT_TEMP = "sky-export-"
-        const val HIGH_PHOTO_PDF_EDGE = 4_096
+        const val HIGH_PHOTO_RASTER_EDGE = 4_096
     }
 }
