@@ -47,18 +47,39 @@ internal object DocumentEdges {
         private var queue = IntArray(0)
         private var visited = BooleanArray(0)
         private val neighbors = IntArray(4)
+        private val histogram = IntArray(256)
 
         fun find(light: IntArray, width: Int, height: Int): PageQuad? {
             if (width < 16 || height < 16) return null
             require(light.size == width * height)
-            val threshold = separation(light) ?: return null
+            histogram.fill(0)
+            for (value in light) histogram[value]++
+            val threshold = separation(histogram, light.size, minimumContrast = 18) ?: return null
             if (queue.size == light.size) {
                 visited.fill(false)
             } else {
                 queue = IntArray(light.size)
                 visited = BooleanArray(light.size)
             }
-            return findOutline(light, width, height, threshold, queue, visited, neighbors)
+            findOutline(light, width, height, threshold, queue, visited, neighbors)?.let { return it }
+
+            // Dark print can dominate the first threshold on a table close to the paper's tone.
+            val inkSamples = light.size * 15 / 100
+            var remaining = inkSamples
+            for (level in histogram.indices) {
+                val discard = minOf(histogram[level], remaining)
+                histogram[level] -= discard
+                remaining -= discard
+                if (remaining == 0) break
+            }
+            val paperThreshold = separation(histogram, light.size - inkSamples, minimumContrast = 9)
+            // Require a distinct brighter threshold before attempting the weaker contour.
+            if (paperThreshold == null || paperThreshold < threshold + 15) return null
+
+            visited.fill(false)
+            return findOutline(
+                light, width, height, paperThreshold, queue, visited, neighbors, consistentDirection = true,
+            )
         }
     }
 
@@ -70,6 +91,7 @@ internal object DocumentEdges {
         queue: IntArray,
         visited: BooleanArray,
         neighbors: IntArray,
+        consistentDirection: Boolean = false,
     ): PageQuad? {
         var best: List<Pixel>? = null
         var bestArea = 0f
@@ -129,16 +151,12 @@ internal object DocumentEdges {
             PageCorner(point.x / (width - 1f), point.y / (height - 1f))
         }
         val shape = runCatching { PageQuad(ordered[0], ordered[1], ordered[2], ordered[3]) }.getOrNull() ?: return null
-        return PageEdgeRefinement(light, width, height).refine(shape)
+        return PageEdgeRefinement(light, width, height).refine(shape, consistentDirection)
     }
 
-    private fun separation(light: IntArray): Int? {
-        val bins = IntArray(256)
+    private fun separation(bins: IntArray, count: Int, minimumContrast: Int): Int? {
         var sum = 0L
-        for (value in light) {
-            bins[value]++
-            sum += value
-        }
+        for (level in bins.indices) sum += bins[level].toLong() * level
         var darkCount = 0
         var darkSum = 0L
         var bestScore = 0.0
@@ -146,11 +164,11 @@ internal object DocumentEdges {
         for (level in 0 until 255) {
             darkCount += bins[level]
             darkSum += bins[level].toLong() * level
-            val brightCount = light.size - darkCount
-            if (darkCount < light.size / 20 || brightCount < light.size / 20) continue
+            val brightCount = count - darkCount
+            if (darkCount < count / 20 || brightCount < count / 20) continue
             val contrast = (sum - darkSum).toDouble() / brightCount - darkSum.toDouble() / darkCount
             val score = darkCount.toDouble() * brightCount * contrast * contrast
-            if (contrast >= 18 && score > bestScore) {
+            if (contrast >= minimumContrast && score > bestScore) {
                 bestScore = score
                 result = level
             }

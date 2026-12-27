@@ -18,10 +18,11 @@ internal class PageEdgeRefinement(private val light: IntArray, private val width
 
     private data class Sample(val fraction: Double, val offset: Double)
 
-    fun refine(shape: PageQuad): PageQuad? {
+    fun refine(shape: PageQuad, consistentDirection: Boolean): PageQuad? {
         val corners = pixels(shape)
         val edges = sides(corners)
         val directions = edges.map { edgeDirection(it) ?: return null }
+        if (consistentDirection && directions.any { it != directions.first() }) return null
         val fitted = edges.mapIndexed { index, side -> fitSide(side, directions[index]) }
         val corrected = fitted.indices.map { index ->
             val point = intersection(fitted[(index + 3) % 4], fitted[index])

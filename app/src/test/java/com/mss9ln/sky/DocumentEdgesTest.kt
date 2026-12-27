@@ -99,6 +99,37 @@ class DocumentEdgesTest {
     }
 
     @Test
+    fun autoCaptureFindsDarkPrintOnPaperCloseToTheDeskTone() {
+        val light = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            val paper = x in 17..96 && y in 16..132
+            val printed = x in 25..86 && y in 26..125 && y % 9 < 2 && x % 6 < 4
+            val level = when {
+                !paper -> 215
+                printed -> 65
+                else -> 231
+            }
+            level + (x * 37 + y * 17) % 3
+        }
+
+        val sample = CaptureSample.from(light, width, height)
+        val outline = checkNotNull(sample.outline)
+        val corners = listOf(17 to 16, 96 to 16, 96 to 132, 17 to 132)
+        corners.zip(outline.corners).forEach { (expected, actual) ->
+            assertEquals(expected.first.toFloat(), actual.x * (width - 1), 2f)
+            assertEquals(expected.second.toFloat(), actual.y * (height - 1), 2f)
+        }
+
+        val gate = AutoCaptureGate()
+        repeat(2) { assertFalse(gate.ready(sample)) }
+        assertTrue(gate.ready(sample))
+        gate.noteCapture()
+        repeat(5) { assertFalse(gate.ready(sample)) }
+    }
+
+
+    @Test
     fun captureWaitsForStabilityAndDoesNotRepeatTheSamePage() {
         val sample = CaptureSample.from(sample(inverted = false), width, height)
         val gate = AutoCaptureGate()
