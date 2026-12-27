@@ -187,9 +187,12 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
                             val inherited = if (page.pdfIndex != null && page.paperSize == null) {
                                 original.dimensions(source, page)
                             } else null
-                            original.close()
-                            originalJpegs.write(source, page, options, layer, checkpoint)
-                                ?: writeBitmapPage(output, page, options, inherited, layer, checkpoint)
+                            // Keep shared PDF resources when an unchanged photo can be copied without decoding.
+                            if (layer != null) original.close()
+                            originalJpegs.write(source, page, options, layer, checkpoint) ?: run {
+                                original.close()
+                                writeBitmapPage(output, page, options, inherited, layer, checkpoint)
+                            }
                         }
                         if (options.numbered) writePdfPageNumber(output, exported, index + 1)
                     }
