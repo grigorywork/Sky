@@ -13,7 +13,6 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
 import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -399,8 +398,13 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
             val page = PDPage(PDRectangle(bounds.width, bounds.height))
             output.addPage(page)
             image.setHasAlpha(false)
-            val raster = if (highQuality) LosslessFactory.createFromImage(output, image)
-                else JPEGFactory.createFromImage(output, image, 0.9f)
+            val raster = if (highQuality) {
+                // Marks are drawn after the page filter and can add color to a gray scan.
+                val grayscale = source.marks.isEmpty() && (source.filter == PageFilter.GRAY || source.filter == PageFilter.MONO)
+                losslessPageImage(output, image, grayscale, checkpoint)
+            } else {
+                JPEGFactory.createFromImage(output, image, 0.9f)
+            }
             PDPageContentStream(output, page).use { stream ->
                 stream.drawImage(raster, fit.x, fit.y, image.width * fit.scale, image.height * fit.scale)
                 textLayer?.write(stream, image, fit)
