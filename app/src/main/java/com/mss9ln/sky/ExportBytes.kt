@@ -6,6 +6,7 @@ import android.net.Uri
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 
@@ -34,6 +35,23 @@ internal fun compareExportBytes(existing: InputStream, expected: InputStream): E
 internal fun ContentResolver.writeExportBytes(uri: Uri, file: File) {
     val output = openOutputStream(uri, "wt") ?: throw IOException("Файл недоступен")
     output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+    verifyExportSize(uri, file.length())
+}
+
+private fun ContentResolver.verifyExportSize(uri: Uri, expected: Long) {
+    // A provider can finish persisting a pipe-backed write just after the stream closes.
+    repeat(6) { attempt ->
+        val size = try {
+            openFileDescriptor(uri, "r")?.use { it.statSize } ?: return
+        } catch (_: FileNotFoundException) {
+            return
+        } catch (_: SecurityException) {
+            return
+        }
+        if (size == expected || size < 0) return
+        if (attempt < 5) Thread.sleep(250)
+    }
+    throw IOException("Файл записан не полностью")
 }
 
 internal fun ContentResolver.retainExportAccess(uri: Uri): Int? {

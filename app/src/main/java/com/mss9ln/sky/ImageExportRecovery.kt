@@ -49,7 +49,6 @@ internal class ImageExportRecovery(application: Application) {
                 if (!recorded) throw IOException("Журнал экспорта недоступен")
             }
             resolver.writeExportBytes(uri, payload)
-            verifySize(uri, payload.length())
             if (recorded) finishImage(payload)
         } catch (error: Exception) {
             if (!recorded) destination?.let { uri ->
@@ -99,22 +98,6 @@ internal class ImageExportRecovery(application: Application) {
     private fun deleteIncomplete(uri: Uri): Boolean {
         if (!DocumentsContract.deleteDocument(resolver, uri)) throw IOException("Файл не удалён")
         return true
-    }
-
-    private fun verifySize(uri: Uri, expected: Long) {
-        // A pipe-backed provider can finish persisting a write shortly after the stream closes.
-        repeat(6) { attempt ->
-            val size = try {
-                resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: return
-            } catch (_: FileNotFoundException) {
-                return
-            } catch (_: SecurityException) {
-                return
-            }
-            if (size == expected || size < 0) return
-            if (attempt < 5) Thread.sleep(250)
-        }
-        throw IOException("Изображение записано не полностью")
     }
 
     @SuppressLint("ApplySharedPref")
