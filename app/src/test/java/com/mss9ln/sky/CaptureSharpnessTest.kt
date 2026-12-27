@@ -49,4 +49,29 @@ class CaptureSharpnessTest {
         assertFalse(hasSoftDocumentEdges(fold, width, height))
         assertFalse(hasSoftDocumentEdges(IntArray(9) { 170 }, 3, 3))
     }
+
+    @Test
+    fun faintPrintedStrokesWarnAfterStrongBlur() {
+        val width = 168
+        val height = 192
+        val sharp = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            if (x % 18 in 3..12 && y % 21 in 7..14) 168 else 234
+        }
+        fun blur(source: IntArray, horizontal: Boolean): IntArray = IntArray(source.size) { index ->
+            val x = index % width
+            val y = index / width
+            val sum = (-4..4).sumOf { offset ->
+                val column = if (horizontal) (x + offset).coerceIn(0, width - 1) else x
+                val row = if (horizontal) y else (y + offset).coerceIn(0, height - 1)
+                source[row * width + column]
+            }
+            (sum + 4) / 9
+        }
+        var soft = sharp
+        repeat(2) { soft = blur(blur(soft, horizontal = true), horizontal = false) }
+        assertFalse(hasSoftDocumentEdges(sharp, width, height))
+        assertTrue(hasSoftDocumentEdges(soft, width, height))
+    }
 }
