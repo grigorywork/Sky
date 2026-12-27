@@ -39,6 +39,14 @@ internal fun looksLikeMacro(ratio: Float?, focusDiopters: Float?, primaryDiopter
     return (focusDiopters ?: 0f) >= maxOf(10f, (primaryDiopters ?: 0f) * 1.4f)
 }
 
+internal fun <T> preferredCaptureSizes(sizes: List<T>, pixels: (T) -> Long): List<T> {
+    fun largestAtMost(limit: Long) = sizes.filter { pixels(it) <= limit }.maxByOrNull(pixels)
+    // Keep the previous camera output as a fallback if the larger stream cannot be configured.
+    val compatible = largestAtMost(12_500_000L) ?: sizes.minByOrNull(pixels)
+    val preferred = largestAtMost(MAX_CAPTURE_JPEG_PIXELS) ?: compatible
+    return listOfNotNull(preferred, compatible).distinct()
+}
+
 internal data class StillOutput(val format: Int, val size: Size)
 
 internal data class Lens(
@@ -162,8 +170,8 @@ internal object CameraCatalog {
         if (CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in capabilities) return null
         val formats = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
         val photos = formats.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
-        val jpeg = photos.filter { it.pixels <= MAX_CAPTURE_JPEG_PIXELS }.maxByOrNull { it.pixels }
-            ?: photos.minByOrNull { it.pixels }
+        val jpegSizes = preferredCaptureSizes(photos) { it.pixels }
+        val jpeg = jpegSizes.firstOrNull()
         val fallbackOrder = compareBy<Size> { jpeg != null && abs(it.aspect - jpeg.aspect) > .03f }
             .thenByDescending { it.pixels }
         val smallerJpeg = jpeg?.let { primary ->
@@ -173,8 +181,8 @@ internal object CameraCatalog {
             .filter { it.width % 2 == 0 && it.height % 2 == 0 && it.pixels <= 4_500_000 }
             .minWithOrNull(fallbackOrder) else null
         val stillOutputs = buildList {
-            jpeg?.let { add(StillOutput(ImageFormat.JPEG, it)) }
-            smallerJpeg?.let { add(StillOutput(ImageFormat.JPEG, it)) }
+            jpegSizes.forEach { add(StillOutput(ImageFormat.JPEG, it)) }
+            smallerJpeg?.takeUnless { it in jpegSizes }?.let { add(StillOutput(ImageFormat.JPEG, it)) }
             yuv?.let { add(StillOutput(ImageFormat.YUV_420_888, it)) }
         }
         val photo = stillOutputs.firstOrNull()?.size ?: return null

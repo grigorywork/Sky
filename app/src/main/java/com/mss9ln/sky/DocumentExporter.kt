@@ -388,11 +388,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         checkpoint: () -> Unit,
     ): PDPage {
         val highQuality = options.edge >= HIGH_EXPORT_EDGE
-        val edge = when {
-            !highQuality || source.pdfIndex != null -> options.edge
-            !source.hasPixelEdits && (source.region != Crop.Full || source.crop != Crop.Full) -> HIGH_PHOTO_CROP_EDGE
-            else -> HIGH_PHOTO_PDF_EDGE
-        }
+        // Keep detail in rendered photos. PageImages still bounds the raster's pixel allocation.
+        val edge = if (highQuality && source.pdfIndex == null) HIGH_PHOTO_PDF_EDGE else options.edge
         val image = PageImages.render(
             store.source(source), source, edge,
             applyFilter = true, pdfCache = cacheDir, checkpoint = checkpoint,
@@ -453,7 +450,6 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         const val SHARE_RETENTION_MS = 24 * 60 * 60 * 1000L
         const val LEGACY_CLOUD_CACHE = "cloud"
         const val EXPORT_TEMP = "sky-export-"
-        const val HIGH_PHOTO_PDF_EDGE = 3_120
-        const val HIGH_PHOTO_CROP_EDGE = 4_096
+        const val HIGH_PHOTO_PDF_EDGE = 4_096
     }
 }
