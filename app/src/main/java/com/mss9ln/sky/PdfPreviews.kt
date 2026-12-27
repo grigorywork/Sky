@@ -21,44 +21,44 @@ internal object PdfPreviews {
 
     data class Source(val descriptor: ParcelFileDescriptor, val pageIndex: Int)
 
-    fun open(file: File, requested: Int, cache: File, checkpoint: () -> Unit): Source = synchronized(this) {
-        val preview = prepare(file, requested, cache, checkpoint)
-        try {
+    fun open(file: File, requested: Int, cache: File, checkpoint: () -> Unit): Source {
+        val directory = File(cache, DIRECTORY)
+        // A ready page can open while another document is preparing its first thumbnail.
+        val cached = CacheFiles(file, requested, directory).find()
+        if (cached != null) {
             checkpoint()
             try {
-                Source(ParcelFileDescriptor.open(preview.file, ParcelFileDescriptor.MODE_READ_ONLY), preview.pageIndex)
+                return cached.open()
             } catch (error: FileNotFoundException) {
-                if (preview.file == file) throw error
-                Source(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), requested)
+                if (cached.file == file) throw error
             }
-        } finally {
-            if (preview.temporary) preview.file.delete()
+        }
+        // A cached file can be evicted before it opens. Recheck under the preparation lock.
+        return synchronized(this) {
+            val preview = prepare(file, requested, cache, directory, checkpoint)
+            try {
+                checkpoint()
+                try {
+                    preview.open()
+                } catch (error: FileNotFoundException) {
+                    if (preview.file == file) throw error
+                    Prepared(file, requested).open()
+                }
+            } finally {
+                if (preview.temporary) preview.file.delete()
+            }
         }
     }
 
-    private fun prepare(source: File, requested: Int, cache: File, checkpoint: () -> Unit): Prepared {
-        val directory = File(cache, DIRECTORY).apply { mkdirs() }
-        val original = Prepared(source, requested)
-        val base = "${source.name}-${source.length()}-${source.lastModified()}"
-        val pageCache = File(directory, "$base.pages")
-        val byPage = source.length() > MAX_BYTES || pageCache.isFile
-        if (pageCache.isFile) markRecent(pageCache)
-        val key = if (byPage) "$base-$requested" else base
-        val baked = File(directory, "$key.pdf")
-        val unchanged = File(directory, "$key.plain")
-        if (baked.isFile) {
-            markRecent(baked)
-            return Prepared(baked, if (byPage) 0 else requested)
-        }
-        if (unchanged.isFile) {
-            markRecent(unchanged)
-            return original
-        }
+    private fun prepare(source: File, requested: Int, cache: File, directory: File, checkpoint: () -> Unit): Prepared {
         checkpoint()
+        directory.mkdirs()
+        val files = CacheFiles(source, requested, directory)
+        files.find()?.let { return it }
         val memory = MemoryUsageSetting.setupTempFileOnly().setTempDir(cache)
         try {
             PDDocument.load(source, memory).use { document ->
-                if (byPage) {
+                if (files.byPage) {
                     val page = document.getPage(requested)
                     if (bakePdfAppearances(document, page)) {
                         checkpoint()
@@ -71,7 +71,7 @@ internal object PdfPreviews {
                                     cloner.cloneForNewDocument(layers) as COSDictionary,
                                 )
                             }
-                            return save(single, baked, 0, checkpoint)
+                            return save(single, files.baked, 0, checkpoint)
                         }
                     }
                 } else {
@@ -81,25 +81,25 @@ internal object PdfPreviews {
                         if (bakePdfAppearances(document, page)) adjusted = true
                     }
                     if (adjusted) {
-                        val result = save(document, baked, requested, checkpoint)
+                        val result = save(document, files.baked, requested, checkpoint)
                         if (result.temporary) {
                             runCatching {
-                                pageCache.createNewFile()
-                                if (pageCache.isFile) prune(pageCache)
+                                files.pageCache.createNewFile()
+                                if (files.pageCache.isFile) prune(files.pageCache)
                             }
                         }
                         return result
                     }
                 }
-                unchanged.createNewFile()
-                prune(unchanged)
+                files.unchanged.createNewFile()
+                prune(files.unchanged)
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             Log.w("Sky", "Предпросмотр пометок PDF недоступен", error)
         }
-        return original
+        return Prepared(source, requested)
     }
 
     private fun save(document: PDDocument, cached: File, pageIndex: Int, checkpoint: () -> Unit): Prepared {
@@ -141,5 +141,26 @@ internal object PdfPreviews {
         if (now - file.lastModified() >= 30_000) file.setLastModified(now)
     }
 
-    private data class Prepared(val file: File, val pageIndex: Int, val temporary: Boolean = false)
+    private class CacheFiles(private val source: File, private val requested: Int, directory: File) {
+        private val bytes = source.length()
+        private val base = "${source.name}-$bytes-${source.lastModified()}"
+        val pageCache = File(directory, "$base.pages")
+        val byPage = bytes > MAX_BYTES || pageCache.isFile
+        private val key = if (byPage) "$base-$requested" else base
+        val baked = File(directory, "$key.pdf")
+        val unchanged = File(directory, "$key.plain")
+
+        fun find(): Prepared? {
+            if (pageCache.isFile) markRecent(pageCache)
+            return when {
+                baked.isFile -> Prepared(baked, if (byPage) 0 else requested).also { markRecent(baked) }
+                unchanged.isFile -> Prepared(source, requested).also { markRecent(unchanged) }
+                else -> null
+            }
+        }
+    }
+
+    private data class Prepared(val file: File, val pageIndex: Int, val temporary: Boolean = false) {
+        fun open() = Source(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), pageIndex)
+    }
 }
