@@ -7,6 +7,15 @@ internal class PaperLighting private constructor(
     private val rows: Int,
     private val brightness: IntArray,
 ) {
+    fun illuminationSpread(other: PaperLighting): Int {
+        require(columns == other.columns && rows == other.rows)
+        val differences = IntArray(brightness.size) { other.brightness[it] - brightness[it] }
+        differences.sort()
+        val first = (differences.lastIndex * .1f).roundToInt()
+        val last = (differences.lastIndex * .9f).roundToInt()
+        return differences[last] - differences[first]
+    }
+
     fun scale(width: Int, height: Int): RasterLighting {
         val horizontal = Array(rows) { FloatArray(width) }
         for (x in 0 until width) {

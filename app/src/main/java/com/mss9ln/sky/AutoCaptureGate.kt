@@ -34,10 +34,7 @@ internal class CaptureSample private constructor(
             if (difference >= 80) largeChange = true
         }
         if (changed < 3 && !largeChange) return true
-        val offset = medianExposureDifference(pageLight, other.pageLight)
-        if (hasUnmatchedContent(pageLight, other.pageLight, offset) ||
-            hasUnmatchedContent(other.pageLight, pageLight, -offset)
-        ) return false
+        if (haveDifferentStrokes(pageLight, other.pageLight)) return samePageUnderShadow(pageLight, other.pageLight)
         return changed < LAYOUT_CHANGE_PATCHES || hasMatchingLayout(pageLight, other.pageLight)
     }
 
@@ -141,7 +138,41 @@ private const val INK_WINDOW_SIDE = 2 * INK_WINDOW_RADIUS + 1
 private const val INK_WINDOW_AREA = INK_WINDOW_SIDE * INK_WINDOW_SIDE
 private const val INK_NOISE_FLOOR = 4
 
-private fun hasMatchingLayout(before: IntArray, after: IntArray): Boolean {
+private const val UNEVEN_LIGHT_THRESHOLD = 34
+private const val SHADOW_LAYOUT_DIFFERENCE_PERCENT = 35
+
+private fun haveDifferentStrokes(before: IntArray, after: IntArray): Boolean {
+    val offset = medianExposureDifference(before, after)
+    return hasUnmatchedContent(before, after, offset) || hasUnmatchedContent(after, before, -offset)
+}
+
+private fun samePageUnderShadow(before: IntArray, after: IntArray): Boolean {
+    val reference = PaperLighting.estimate(before, PAGE_GRID_SIDE, PAGE_GRID_SIDE)
+    val current = PaperLighting.estimate(after, PAGE_GRID_SIDE, PAGE_GRID_SIDE)
+    if (reference.illuminationSpread(current) < UNEVEN_LIGHT_THRESHOLD) return false
+    if (!hasMatchingLayout(before, after, SHADOW_LAYOUT_DIFFERENCE_PERCENT)) return false
+    return !haveDifferentStrokes(equalizePaper(before, reference), equalizePaper(after, current))
+}
+
+private fun equalizePaper(light: IntArray, lighting: PaperLighting): IntArray {
+    val raster = lighting.scale(PAGE_GRID_SIDE, PAGE_GRID_SIDE)
+    val equalized = IntArray(light.size)
+    for (y in 0 until PAGE_GRID_SIDE) {
+        val row = raster.row(y)
+        for (x in 0 until PAGE_GRID_SIDE) {
+            val index = y * PAGE_GRID_SIDE + x
+            val gain = (244f / row[x].coerceAtLeast(1f)).coerceIn(.7f, 1.65f)
+            equalized[index] = (light[index] * gain).roundToInt().coerceIn(0, 255)
+        }
+    }
+    return equalized
+}
+
+private fun hasMatchingLayout(
+    before: IntArray,
+    after: IntArray,
+    maximumDifference: Int = MAX_LAYOUT_DIFFERENCE_PERCENT,
+): Boolean {
     val reference = localInk(before)
     val current = localInk(after)
     val interior = LAYOUT_MARGIN until PAGE_GRID_SIDE - LAYOUT_MARGIN
@@ -160,7 +191,7 @@ private fun hasMatchingLayout(before: IntArray, after: IntArray): Boolean {
                     totalInk += original + shifted
                 }
             }
-            if (difference * 100L <= totalInk.toLong() * MAX_LAYOUT_DIFFERENCE_PERCENT) return true
+            if (difference * 100L <= totalInk.toLong() * maximumDifference) return true
         }
     }
     return false

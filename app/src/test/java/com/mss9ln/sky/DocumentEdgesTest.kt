@@ -144,11 +144,18 @@ class DocumentEdgesTest {
     }
 
     @Test
-    fun autoCaptureRecognizesAReplacementWithTheSamePrintedTemplate() {
+    fun autoCaptureRecognizesAReplacementWithTheSamePrintedTemplate() =
+        checkAutoCapturePageChange("capture-page-replacement.gray.gz")
+
+    @Test
+    fun autoCaptureIgnoresAStrongShadowOnTheSamePage() =
+        checkAutoCapturePageChange("capture-uneven-light.gray.gz")
+
+    private fun checkAutoCapturePageChange(fixture: String) {
         val frameWidth = 112
         val frameHeight = 224
         val framePixels = frameWidth * frameHeight
-        val recording = checkNotNull(javaClass.getResourceAsStream("/capture-page-replacement.gray.gz"))
+        val recording = checkNotNull(javaClass.getResourceAsStream("/$fixture"))
         val frames = GZIPInputStream(recording).use { it.readBytes() }
         assertEquals(3 * framePixels, frames.size)
         fun frame(index: Int): CaptureSample {
@@ -162,8 +169,8 @@ class DocumentEdgesTest {
         assertTrue(gate.ready(original))
         gate.noteCapture()
 
-        val shifted = frame(1)
-        repeat(5) { assertFalse(gate.ready(shifted)) }
+        val samePage = frame(1)
+        repeat(5) { assertFalse(gate.ready(samePage)) }
         val replacement = frame(2)
         repeat(2) { assertFalse(gate.ready(replacement)) }
         assertTrue(gate.ready(replacement))
