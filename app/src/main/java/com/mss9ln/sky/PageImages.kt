@@ -74,9 +74,12 @@ internal object PageImages {
                 val rotation = Matrix().apply { setRotate(page.turns * 90f) }
                 bitmap = bitmap.replaceWith(Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true))
             }
-            if (perspective != null) bitmap = bitmap.warp(perspective, perspectiveFrame)
-            if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots, if (directCrop) page.crop else Crop.Full)
-            if (!directCrop) bitmap = bitmap.cropTo(page.crop)
+            if (perspective != null) {
+                bitmap = bitmap.warp(perspective, perspectiveFrame, page.crop, page.spots)
+            } else {
+                if (page.spots.isNotEmpty()) bitmap = bitmap.clean(page.spots, if (directCrop) page.crop else Crop.Full)
+                if (!directCrop) bitmap = bitmap.cropTo(page.crop)
+            }
             if (detailed) bitmap = bitmap.fitRaster(edge)
             if (applyFilter) {
                 val grayscale = page.filter == PageFilter.MONO
@@ -161,18 +164,21 @@ internal object PageImages {
     private fun Bitmap.clean(spots: List<PageSpot>, frame: Crop): Bitmap {
         val result = if (isMutable) this else copy(Bitmap.Config.ARGB_8888, true)
             ?: throw IOException("Страница не открылась")
-        val canvas = Canvas(result)
+        Canvas(result).drawCleanupSpots(spots, frame)
+        return replaceWith(result)
+    }
+
+    private fun Canvas.drawCleanupSpots(spots: List<PageSpot>, frame: Crop) {
         val brush = Paint(Paint.ANTI_ALIAS_FLAG)
         val scaleX = width / (frame.right - frame.left)
         val scaleY = height / (frame.bottom - frame.top)
         for (spot in spots) {
             brush.color = spot.color
-            canvas.drawOval(
+            drawOval(
                 (spot.x - spot.rx - frame.left) * scaleX, (spot.y - spot.ry - frame.top) * scaleY,
                 (spot.x + spot.rx - frame.left) * scaleX, (spot.y + spot.ry - frame.top) * scaleY, brush,
             )
         }
-        return replaceWith(result)
     }
 
     private fun Bitmap.markup(page: Page): Bitmap {
@@ -217,7 +223,7 @@ internal object PageImages {
         )
     }
 
-    private fun Bitmap.warp(shape: PageQuad, frame: Crop): Bitmap {
+    private fun Bitmap.warp(shape: PageQuad, frame: Crop, crop: Crop, spots: List<PageSpot>): Bitmap {
         val from = shape.pointsIn(frame, width, height)
         val edge = maxOf(width, height)
         val (documentWidth, documentHeight) = from.documentSize()
@@ -225,10 +231,30 @@ internal object PageImages {
         val h = documentHeight.roundToInt().coerceIn(1, edge)
         val to = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
         val transform = Matrix()
-        if (!transform.setPolyToPoly(from, 0, to, 0, 4)) return this
-        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (!transform.setPolyToPoly(from, 0, to, 0, 4)) {
+            return (if (spots.isEmpty()) this else clean(spots, Crop.Full)).cropTo(crop)
+        }
+
+        // A narrow source can produce a much larger rectangle after correction.
+        // Project only the visible area and bound its allocation before creating the bitmap.
+        val area = crop.pixelBounds(w, h)
+        val size = rasterSize(
+            area.width().toDouble(), area.height().toDouble(),
+            maxOf(area.width(), area.height()), allowUpscale = false,
+        )
+        transform.postTranslate(-area.left.toFloat(), -area.top.toFloat())
+        transform.postScale(size.width.toFloat() / area.width(), size.height.toFloat() / area.height())
+        val result = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
         try {
-            Canvas(result).drawBitmap(this, transform, Paint(Paint.FILTER_BITMAP_FLAG))
+            val canvas = Canvas(result)
+            canvas.drawBitmap(this, transform, Paint(Paint.FILTER_BITMAP_FLAG))
+            if (spots.isNotEmpty()) {
+                val visible = Crop(
+                    area.left.toFloat() / w, area.top.toFloat() / h,
+                    area.right.toFloat() / w, area.bottom.toFloat() / h,
+                )
+                canvas.drawCleanupSpots(spots, visible)
+            }
         } catch (error: Exception) {
             result.recycle()
             throw error

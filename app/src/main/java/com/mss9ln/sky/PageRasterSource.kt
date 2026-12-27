@@ -10,7 +10,6 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Size
 import androidx.annotation.RequiresApi
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -206,10 +205,16 @@ internal object PageRasterSource {
     }
 }
 
-private fun rasterSize(width: Double, height: Double, edge: Int, allowUpscale: Boolean): Size {
+internal data class RasterSize(val width: Int, val height: Int)
+
+internal fun rasterSize(width: Double, height: Double, edge: Int, allowUpscale: Boolean): RasterSize {
     val scale = boundedRasterEdge(width, height, edge) / max(width, height)
     val ratio = if (allowUpscale) scale else minOf(1.0, scale)
-    return Size((width * ratio).roundToInt().coerceAtLeast(1), (height * ratio).roundToInt().coerceAtLeast(1))
+    val w = (width * ratio).roundToInt().coerceAtLeast(1)
+    val h = (height * ratio).roundToInt().coerceAtLeast(1)
+    // Multiplying by the scale can round a half-pixel differently from the aspect ratio calculation.
+    return if (w >= h) RasterSize(w, minOf(h, (MAX_RASTER_PIXELS / w).toInt()))
+    else RasterSize(minOf(w, (MAX_RASTER_PIXELS / h).toInt()), h)
 }
 
 private fun boundedRasterEdge(width: Double, height: Double, edge: Int): Int {

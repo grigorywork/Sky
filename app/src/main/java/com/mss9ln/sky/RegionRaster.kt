@@ -8,7 +8,6 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.util.Size
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
@@ -24,7 +23,7 @@ internal object RegionRaster {
     fun decode(
         file: File,
         area: Rect,
-        size: Size,
+        size: RasterSize,
         transform: Matrix,
         jpeg: Boolean,
         checkpoint: () -> Unit,
@@ -65,7 +64,7 @@ internal object RegionRaster {
 
     private fun BitmapRegionDecoder.decodeStrips(
         area: Rect,
-        size: Size,
+        size: RasterSize,
         transform: Matrix,
         sampledWidth: Int,
         options: BitmapFactory.Options,
