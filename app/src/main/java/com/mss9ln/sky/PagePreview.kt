@@ -33,6 +33,17 @@ internal enum class PreviewRole {
     val dispatcher = Dispatchers.IO.limitedParallelism(1)
 }
 
+private suspend fun PreviewRole.decodeBitmap(create: suspend () -> Bitmap): Bitmap {
+    var pending: Bitmap? = null
+    try {
+        return withContext(dispatcher) { create().also { pending = it } }
+            .also { pending = null }
+    } finally {
+        // A canceled dispatcher handoff can drop a decoded raster before Compose receives it.
+        pending?.recycle()
+    }
+}
+
 @Composable
 internal fun pageBitmap(
     file: File,
@@ -43,17 +54,17 @@ internal fun pageBitmap(
     val cache = LocalContext.current.cacheDir
     return key(file, page.pdfIndex, page.turns, page.crop, page.region, page.perspective, page.spots, page.bookCurve, page.marks) {
         produceState<Result<Bitmap>?>(null, edge, cache, role) {
-            val render = withContext(role.dispatcher) {
-                try {
+            val render = try {
+                Result.success(role.decodeBitmap {
                     val context = currentCoroutineContext()
-                    Result.success(PageImages.render(
+                    PageImages.render(
                         file, page, edge, pdfCache = cache, detailedPreview = true, checkpoint = context::ensureActive,
-                    ))
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    Result.failure(error)
-                }
+                    )
+                })
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Result.failure(error)
             }
             if (render.isSuccess || value?.isSuccess != true) value = render
         }
@@ -94,15 +105,15 @@ internal fun previewFrame(
     val mono by key(bitmap, page.filter) {
         produceState<Bitmap?>(null) {
             if (bitmap == null || page.filter != PageFilter.MONO) return@produceState
-            value = withContext(role.dispatcher) {
-                val context = currentCoroutineContext()
-                try {
+            value = try {
+                role.decodeBitmap {
+                    val context = currentCoroutineContext()
                     PageImages.monochrome(bitmap, whiteBackground = false, checkpoint = context::ensureActive)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    null
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
             }
         }
     }
