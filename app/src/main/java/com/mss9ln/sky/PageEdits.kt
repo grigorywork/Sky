@@ -24,13 +24,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,8 +68,8 @@ internal fun AdjustmentsDialog(file: File, page: Page, onDismiss: () -> Unit, on
                 Slider(value = contrast, onValueChange = { contrast = it }, valueRange = -60f..60f)
             }
         },
-        confirmButton = { TextButton(onClick = { onDone(tones) }) { Text("Готово") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        confirmButton = { SkyTextButton(onClick = { onDone(tones) }) { Text("Готово") } },
+        dismissButton = { SkyTextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }
 
@@ -126,8 +124,8 @@ internal fun SpotEditor(file: File, page: Page, onDismiss: () -> Unit, onDone: (
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            TextButton(onClick = { spots = spots.dropLast(1) }, enabled = spots.isNotEmpty()) { Text("Убрать точку") }
-            Button(onClick = { onDone(spots) }, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
+            SkyTextButton(onClick = { spots = spots.dropLast(1) }, enabled = spots.isNotEmpty()) { Text("Убрать точку") }
+            SkyButton(onClick = { onDone(spots) }, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Готово")
             }
         }
@@ -170,9 +168,9 @@ internal fun PageNavigator(
             )
         },
         confirmButton = {
-            TextButton(onClick = { target?.let(onGo) }, enabled = target != null) { Text("Перейти") }
+            SkyTextButton(onClick = { target?.let(onGo) }, enabled = target != null) { Text("Перейти") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = { SkyTextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }
 
@@ -209,7 +207,7 @@ internal fun PageSelectionDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onDone(chosen) }, enabled = chosen.size > 1) { Text("Готово") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        confirmButton = { SkyTextButton(onClick = { onDone(chosen) }, enabled = chosen.size > 1) { Text("Готово") } },
+        dismissButton = { SkyTextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }

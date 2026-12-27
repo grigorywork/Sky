@@ -1,7 +1,6 @@
 package com.mss9ln.sky
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -52,7 +50,7 @@ internal fun DraftPicker(
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
                             .background(if (chosen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                            .clickable(role = Role.Button) { onOpen(draft.id) }
+                            .skyClickable(role = Role.Button, pressedScale = .98f) { onOpen(draft.id) }
                             .semantics { selected = chosen }.padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -65,7 +63,7 @@ internal fun DraftPicker(
                 }
             }
             HorizontalDivider()
-            TextButton(onClick = onNew, modifier = Modifier.heightIn(min = 48.dp)) {
+            SkyTextButton(onClick = onNew, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Filled.Add, null, Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
                 Text("Новый черновик")

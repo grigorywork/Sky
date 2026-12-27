@@ -9,8 +9,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,7 +26,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -45,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -210,18 +209,21 @@ internal fun SkyApp(model: SkyViewModel) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 val destination = model.screen
-                var shown by remember { mutableStateOf(false) }
-                val entry = remember(destination) { Animatable(if (shown) 0f else 1f) }
+                var previous by remember { mutableStateOf(destination) }
+                val direction = remember(destination) { if (destination.ordinal < previous.ordinal) -1 else 1 }
+                val layoutDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+                val entry = remember(destination) { Animatable(if (previous == destination) 1f else 0f) }
                 LaunchedEffect(entry) {
-                    shown = true
-                    entry.animateTo(1f, tween(230, easing = LinearOutSlowInEasing))
+                    previous = destination
+                    entry.animateTo(1f, skyTween(SCREEN_MOTION_MS))
                 }
                 val screenMotion = if (destination == SkyScreen.CAMERA) Modifier else Modifier.graphicsLayer {
-                    val progress = entry.value
-                    alpha = .82f + .18f * progress
-                    translationY = 8.dp.toPx() * (1f - progress)
+                    val remaining = 1f - entry.value
+                    alpha = 1f - .16f * remaining
+                    translationX = 8.dp.toPx() * direction * layoutDirection * remaining
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
+                // Remove the previous screen immediately so camera and preview decoders have one owner.
                 key(destination) {
                     Box(Modifier.fillMaxSize().then(screenMotion)) {
                         SkyDestination(
@@ -247,8 +249,8 @@ internal fun SkyApp(model: SkyViewModel) {
                 AnimatedVisibility(
                     visible = showProgress,
                     modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
-                    enter = fadeIn(tween(160)),
-                    exit = fadeOut(tween(130)),
+                    enter = fadeIn(skyTween(150)),
+                    exit = fadeOut(skyTween(110)),
                 ) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
@@ -268,8 +270,8 @@ internal fun SkyApp(model: SkyViewModel) {
                     onDismissRequest = model::cancelImport,
                     title = { Text("Открыть файл") },
                     text = { Text("Добавить к текущему или открыть отдельно?") },
-                    confirmButton = { TextButton(onClick = { model.import(add = true) }) { Text("Добавить") } },
-                    dismissButton = { TextButton(onClick = { model.import(add = false) }) { Text("Новый документ") } },
+                    confirmButton = { SkyTextButton(onClick = { model.import(add = true) }) { Text("Добавить") } },
+                    dismissButton = { SkyTextButton(onClick = { model.import(add = false) }) { Text("Новый документ") } },
                 )
             }
         }

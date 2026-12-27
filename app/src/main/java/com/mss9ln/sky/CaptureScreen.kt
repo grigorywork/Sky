@@ -6,15 +6,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,12 +32,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -212,11 +207,11 @@ internal fun CaptureScreen(
                             reveal.snapTo(1f)
                             delay(REVIEW_LENGTH_MS)
                         } else {
-                            reveal.animateTo(1f, tween(120))
+                            reveal.animateTo(1f, skyTween(120))
                             val exit = (REVIEW_EXIT_MS * reviewMotion.scaleFactor).toLong()
                             withTimeoutOrNull(REVIEW_LENGTH_MS) {
                                 delay(REVIEW_LENGTH_MS - exit)
-                                reveal.animateTo(0f, tween(REVIEW_EXIT_MS))
+                                reveal.animateTo(0f, skyTween(REVIEW_EXIT_MS))
                                 awaitCancellation()
                             }
                         }
@@ -249,7 +244,7 @@ internal fun CaptureScreen(
         }
 
         Row(
-            Modifier.fillMaxWidth().graphicsLayer { alpha = .45f + .55f * controlsProgress() }
+            Modifier.fillMaxWidth().graphicsLayer { alpha = .70f + .30f * controlsProgress() }
                 .background(Brush.verticalGradient(listOf(Color(0xA0000000), Color.Transparent)))
                 .safeDrawingPadding().padding(horizontal = 12.dp, vertical = if (shortViewport) 0.dp else 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -287,7 +282,7 @@ internal fun CaptureScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when {
-                !allowed -> Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) {
+                !allowed -> SkyButton(onClick = { permission.launch(Manifest.permission.CAMERA) }) {
                     Text("Разрешить камеру")
                 }
                 error != null -> {
@@ -301,7 +296,7 @@ internal fun CaptureScreen(
                     )
                     if (!ready && chosen?.primary == false) {
                         available.firstOrNull(Lens::primary)?.let { primary ->
-                            FilledTonalButton(
+                            SkyTonalButton(
                                 onClick = { model.preferences.chooseLens(primary.id) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text("На основную") }
@@ -314,7 +309,7 @@ internal fun CaptureScreen(
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .graphicsLayer { alpha = .45f + .55f * controlsProgress() }
+                .graphicsLayer { alpha = .70f + .30f * controlsProgress() }
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8000000))))
                 .safeDrawingPadding().padding(horizontal = 16.dp, vertical = if (shortViewport) 4.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -323,7 +318,7 @@ internal fun CaptureScreen(
             if (chosen != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (available.size > 1) {
-                        FilledTonalButton(
+                        SkyTonalButton(
                             onClick = { if (!shotPending) onLensSheet(true) },
                             enabled = !shotPending && !model.busy && review == null,
                             modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
@@ -339,7 +334,7 @@ internal fun CaptureScreen(
                     }
                     if (model.canSwitchCaptureMode) {
                         Box {
-                            FilledTonalButton(
+                            SkyTonalButton(
                                 onClick = { modeMenu = true }, enabled = cameraReady,
                                 modifier = Modifier.heightIn(min = 48.dp).semantics {
                                     contentDescription = "Режим съёмки"
@@ -355,7 +350,7 @@ internal fun CaptureScreen(
                                     Text(title, maxLines = 1)
                                 }
                             }
-                            DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                            SkyMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                                 CaptureMode.entries.forEach { option ->
                                     DropdownMenuItem(
                                         text = { Text(option.title) },
@@ -379,7 +374,7 @@ internal fun CaptureScreen(
                         if (compact) {
                             SkyAction(painterResource(R.drawable.ic_open_document), "Открыть", !shotPending && !model.busy, onClick = onOpen)
                         } else {
-                            FilledTonalButton(onClick = onOpen, enabled = !shotPending && !model.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            SkyTonalButton(onClick = onOpen, enabled = !shotPending && !model.busy, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text("Открыть")
                             }
                         }
@@ -389,7 +384,7 @@ internal fun CaptureScreen(
                     Shutter(cameraReady, shutterSize, capture)
                 }
                 if (!model.cameraBack) {
-                    FilledTonalButton(
+                    SkyTonalButton(
                         onClick = { model.show(SkyScreen.EDITOR) },
                         enabled = !shotPending && !model.busy,
                         modifier = Modifier.align(Alignment.CenterEnd).heightIn(min = 48.dp)
@@ -411,7 +406,7 @@ internal fun CaptureScreen(
                 available.forEach { option ->
                     val selected = option.id == chosen.id
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !shotPending) {
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).skyClickable(enabled = !shotPending, pressedScale = .98f) {
                             model.preferences.chooseLens(option.id)
                             onLensSheet(false)
                         }.padding(horizontal = 24.dp),
@@ -467,19 +462,15 @@ private fun LivePreview(
 @Composable
 private fun Shutter(enabled: Boolean, size: Dp, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
-    val pressed by touch.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .92f else 1f, tween(140), label = "Shutter press")
-    val fill by animateColorAsState(if (enabled) Color.White else Color(0x99FFFFFF), tween(170), label = "Shutter fill")
+    val fill = animateColorAsState(if (enabled) Color.White else Color(0x99FFFFFF), skyTween(135), label = "Shutter fill")
     Box(
         Modifier.size(size).clip(CircleShape)
             .clickable(touch, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Снять страницу" },
     ) {
         Box(
-            Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }.clip(CircleShape).background(fill),
+            Modifier.fillMaxSize().skyPress(touch, enabled, pressedScale = .91f)
+                .clip(CircleShape).drawBehind { drawRect(fill.value) },
         )
     }
 }

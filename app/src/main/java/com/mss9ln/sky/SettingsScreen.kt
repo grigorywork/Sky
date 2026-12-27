@@ -2,14 +2,8 @@ package com.mss9ln.sky
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +23,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,7 +84,7 @@ internal fun SettingsScreen(
         SettingsGroup("PDF", open, { open = it }) {
             Box {
                 Setting("Формат", onClick = { paperMenu = true }) { Text(preferences.paperSize.name) }
-                DropdownMenu(expanded = paperMenu, onDismissRequest = { paperMenu = false }) {
+                SkyMenu(expanded = paperMenu, onDismissRequest = { paperMenu = false }) {
                     PaperSize.entries.forEach { size ->
                         DropdownMenuItem(
                             text = { Text(size.name) },
@@ -109,7 +101,7 @@ internal fun SettingsScreen(
             }
             Box {
                 Setting("Имя файла", onClick = { nameMenu = true }) { Text(preferences.fileNameTemplate.title) }
-                DropdownMenu(expanded = nameMenu, onDismissRequest = { nameMenu = false }) {
+                SkyMenu(expanded = nameMenu, onDismissRequest = { nameMenu = false }) {
                     PdfNameTemplate.entries.forEach { template ->
                         DropdownMenuItem(text = { Text(template.title) }, onClick = {
                             preferences.chooseFileName(template)
@@ -128,7 +120,7 @@ internal fun SettingsScreen(
         SettingsGroup("Внешний вид", open, { open = it }) {
             Box {
                 Setting("Тема", onClick = { themes = true }) { Text(preferences.appearance.title) }
-                DropdownMenu(expanded = themes, onDismissRequest = { themes = false }) {
+                SkyMenu(expanded = themes, onDismissRequest = { themes = false }) {
                     Appearance.entries.forEach { option ->
                         DropdownMenuItem(text = { Text(option.title) }, onClick = {
                             preferences.chooseAppearance(option)
@@ -145,7 +137,7 @@ internal fun SettingsScreen(
             }
             Setting("Очистить кэш", enabled = canClearCache, onClick = onClearCache) {}
         }
-        TextButton(onClick = { about = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        SkyTextButton(onClick = { about = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.about))
         }
     }
@@ -156,7 +148,7 @@ internal fun SettingsScreen(
             title = { Text(stringResource(R.string.app_name)) },
             text = { Text(stringResource(R.string.author)) },
             confirmButton = {
-                TextButton(onClick = { about = false }) { Text(stringResource(R.string.done)) }
+                SkyTextButton(onClick = { about = false }) { Text(stringResource(R.string.done)) }
             },
         )
     }
@@ -169,7 +161,7 @@ private fun LauncherIconSetting(onMessage: (String) -> Unit) {
     var active by remember(context) { mutableStateOf(LauncherIcon.current(context)) }
     Box {
         Setting("Ярлык", onClick = { menu = true }) { Text(active.title) }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        SkyMenu(expanded = menu, onDismissRequest = { menu = false }) {
             LauncherIcon.entries.forEach { icon ->
                 val preview = remember(icon, context) {
                     ContextCompat.getDrawable(context, icon.preview)?.toBitmap(96, 96)?.asImageBitmap()
@@ -204,17 +196,17 @@ private fun SettingsGroup(
     content: @Composable () -> Unit,
 ) {
     val expanded = title == open
-    val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(170), label = "Settings arrow")
+    val arrow = animateFloatAsState(if (expanded) 180f else 0f, skyTween(PANEL_OPEN_MS), label = "Settings arrow")
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Setting(title, onClick = { toggle(if (expanded) "" else title) }) {
-            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = arrow })
+            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = arrow.value })
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(190), expandFrom = Alignment.Top) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+            enter = skyOpenPanel(),
+            exit = skyClosePanel(),
         ) { Column { content() } }
     }
 }
@@ -222,7 +214,8 @@ private fun SettingsGroup(
 @Composable
 private fun Setting(label: String, enabled: Boolean = true, onClick: () -> Unit, value: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .skyClickable(enabled = enabled, role = Role.Button, pressedScale = .98f, onClick = onClick)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

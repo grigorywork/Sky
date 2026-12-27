@@ -46,10 +46,19 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
     var zoom by remember(page.id) { mutableFloatStateOf(1f) }
     var offset by remember(page.id) { mutableStateOf(Offset.Zero) }
     var original by remember(page.id) { mutableStateOf(false) }
+    val imageTransform = remember(page.id) {
+        Modifier.graphicsLayer {
+            scaleX = zoom
+            scaleY = zoom
+            translationX = offset.x
+            translationY = offset.y
+        }
+    }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var imageSize by remember(file, page.id) { mutableStateOf(IntSize.Zero) }
-    var renderEdge by remember(page.id, file) { mutableIntStateOf(0) }
     val screenEdge = maxOf(viewport.width, viewport.height)
+    val baseEdge = ((screenEdge + 127) / 128 * 128).coerceIn(768, 2_800)
+    var renderEdge by remember(page.id, file) { mutableIntStateOf(if (screenEdge == 0) 0 else baseEdge) }
     val zoomStep by remember(page.id) {
         derivedStateOf {
             when {
@@ -111,16 +120,13 @@ internal fun EditorPagePreview(file: File, page: Page, modifier: Modifier) {
         } else null
         val comparing = original && (page.spots.isEmpty() || beforeCleanup != null)
         if (renderEdge > 0) {
-            PreviewImage(
-                file, page, renderEdge, Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = zoom
-                    scaleY = zoom
-                    translationX = offset.x
-                    translationY = offset.y
-                }, original = comparing, beforeCleanup = beforeCleanup, onImageSize = { imageSize = it },
+            EditorPreviewMotion(
+                previewFrame(file, page, renderEdge, original = comparing, beforeCleanup = beforeCleanup),
+                imageTransform,
+                onImageSize = { imageSize = it },
             )
         }
-        if (comparing) {
+        if (comparing && imageSize != IntSize.Zero) {
             Text(
                 "До обработки",
                 Modifier.align(Alignment.TopCenter)

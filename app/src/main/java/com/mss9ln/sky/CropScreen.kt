@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,7 +85,7 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
         }
         if (detectionFailed) Text("Границы не найдены", style = MaterialTheme.typography.labelMedium)
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            TextButton(
+            SkyTextButton(
                 onClick = {
                     edit = CropEdit(Crop.Full, null)
                     detectionFailed = false
@@ -97,12 +95,12 @@ internal fun CropScreen(original: File, page: Page, onClose: () -> Unit, onDone:
             ) {
                 Text("Сбросить")
             }
-            TextButton(
+            SkyTextButton(
                 onClick = { detecting = true },
                 enabled = !detecting && bitmap != null,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Авто") }
-            Button(
+            SkyButton(
                 onClick = { onDone(edit.crop, edit.perspective) }, enabled = bitmap != null && !detecting,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {

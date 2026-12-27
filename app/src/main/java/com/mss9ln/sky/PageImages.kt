@@ -81,7 +81,7 @@ internal object PageImages {
             if (applyFilter) {
                 val grayscale = page.filter == PageFilter.MONO
                 if (grayscale) bitmap = bitmap.replaceWith(monochrome(bitmap, whiteBackground, checkpoint))
-                val matrix = filterMatrix(bitmap, if (grayscale) PageFilter.ORIGINAL else page.filter, page.tones)
+                val matrix = page.tones.applyTo(filterBaseMatrix(bitmap, if (grayscale) PageFilter.ORIGINAL else page.filter))
                 if (matrix != null || (whiteBackground && bitmap.hasAlpha())) {
                     val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
                     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
@@ -250,13 +250,11 @@ internal object PageImages {
         return (distance(0, 1) + distance(3, 2)) / 2f to (distance(0, 3) + distance(1, 2)) / 2f
     }
 
-    fun filterMatrix(bitmap: Bitmap, filter: PageFilter, tones: ToneAdjustments): FloatArray? {
-        val base = if (filter != PageFilter.AUTO) filter.colorMatrix() else {
-            val width = minOf(bitmap.width, 24)
-            val height = minOf(bitmap.height, 24)
-            filter.colorMatrix(automaticColorGain(sampleLight(bitmap, width, height)))
-        }
-        return tones.applyTo(base)
+    fun filterBaseMatrix(bitmap: Bitmap, filter: PageFilter): FloatArray? {
+        if (filter != PageFilter.AUTO) return filter.colorMatrix()
+        val width = minOf(bitmap.width, 24)
+        val height = minOf(bitmap.height, 24)
+        return filter.colorMatrix(automaticColorGain(sampleLight(bitmap, width, height)))
     }
 
     fun monochrome(bitmap: Bitmap, whiteBackground: Boolean, checkpoint: () -> Unit = {}): Bitmap {

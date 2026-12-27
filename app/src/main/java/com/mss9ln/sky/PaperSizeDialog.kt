@@ -19,7 +19,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,13 +99,13 @@ internal fun PaperSizeDialog(
                     }
                 }
                 if (selected != null || page.pdfIndex != null) {
-                    TextButton(onClick = { selected = null }, enabled = selected != null) {
+                    SkyTextButton(onClick = { selected = null }, enabled = selected != null) {
                         Text(if (page.pdfIndex == null) "По умолчанию" else "Из файла")
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onDone(selected) }) { Text("Готово") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        confirmButton = { SkyTextButton(onClick = { onDone(selected) }) { Text("Готово") } },
+        dismissButton = { SkyTextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }

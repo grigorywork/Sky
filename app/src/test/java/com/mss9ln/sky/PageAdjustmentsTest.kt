@@ -21,6 +21,17 @@ class PageAdjustmentsTest {
     }
 
     @Test
+    fun successiveSliderValuesCanReuseTheAutomaticColorMatrix() {
+        val automatic = checkNotNull(PageFilter.AUTO.colorMatrix(1.15f))
+        val original = automatic.copyOf()
+        ToneAdjustments(25, 30).applyTo(automatic)
+        val later = checkNotNull(ToneAdjustments(-12, -20).applyTo(automatic))
+
+        assertArrayEquals(original, automatic, 0f)
+        assertArrayEquals(ToneAdjustments(-12, -20).applyTo(original), later, 0f)
+    }
+
+    @Test
     fun turningPageRotatesCleanupPointsAndTheirBrushDimensions() {
         val spot = PageSpot(.2f, .35f, .02f, .03f, -1)
         val page = Page("scan", pdfIndex = 0, spots = listOf(spot))

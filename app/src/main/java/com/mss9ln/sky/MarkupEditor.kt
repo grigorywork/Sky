@@ -17,11 +17,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,8 +105,8 @@ internal fun MarkupEditor(file: File, page: Page, onDismiss: () -> Unit, onDone:
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            TextButton(onClick = { marks = marks.dropLast(1) }, enabled = marks.isNotEmpty()) { Text("Убрать") }
-            Button(onClick = { onDone(marks) }, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
+            SkyTextButton(onClick = { marks = marks.dropLast(1) }, enabled = marks.isNotEmpty()) { Text("Убрать") }
+            SkyButton(onClick = { onDone(marks) }, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Готово")
             }
         }
