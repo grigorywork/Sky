@@ -130,6 +130,22 @@ class DocumentEdgesTest {
 
 
     @Test
+    fun resumingRequiresFreshFramesWithoutForgettingTheCapturedSheet() {
+        val sheet = CaptureSample.from(sample(inverted = false), width, height)
+        val blank = CaptureSample.from(IntArray(width * height), width, height)
+        val gate = AutoCaptureGate()
+        repeat(2) { assertFalse(gate.ready(sheet)) }
+        gate.retry()
+        repeat(2) { assertFalse(gate.ready(sheet)) }
+        assertTrue(gate.ready(sheet))
+        gate.noteCapture()
+        repeat(2) { assertFalse(gate.ready(blank)) }
+        gate.retry()
+        assertFalse(gate.ready(blank))
+        repeat(5) { assertFalse(gate.ready(sheet)) }
+    }
+
+    @Test
     fun captureWaitsForStabilityAndDoesNotRepeatTheSamePage() {
         val sample = CaptureSample.from(sample(inverted = false), width, height)
         val gate = AutoCaptureGate()

@@ -19,6 +19,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 internal object PageRasterSource {
+    private const val MAX_FULL_JPEG_PIXELS = 13_000_000L
+
     fun bounds(file: File) = BitmapFactory.Options().apply {
         inJustDecodeBounds = true
         BitmapFactory.decodeFile(file.path, this)
@@ -59,11 +61,11 @@ internal object PageRasterSource {
         val targetEdge = boundedRasterEdge(upright.width().toDouble(), upright.height().toDouble(), plannedEdge)
         val pixels = width.toLong() * height
         val jpeg = options.outMimeType == "image/jpeg"
-        if (crop == Crop.Full && jpeg && pixels <= MAX_CAPTURE_JPEG_PIXELS) {
+        if (crop == Crop.Full && jpeg && pixels <= MAX_FULL_JPEG_PIXELS) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pixels > MAX_RASTER_PIXELS && max(width, height) > targetEdge) {
                 decodeLargeJpeg(file, turns, targetEdge)?.let { return it }
             }
-            return decodePhoto(file, options, targetEdge, MAX_CAPTURE_JPEG_PIXELS).transformRaster(transform)
+            return decodePhoto(file, options, targetEdge, MAX_FULL_JPEG_PIXELS).transformRaster(transform)
         }
 
         // The editor stores the crop after EXIF and manual rotation. Decode it in source coordinates.

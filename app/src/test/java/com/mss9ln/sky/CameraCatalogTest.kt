@@ -19,6 +19,13 @@ class CameraCatalogTest {
     }
 
     @Test
+    fun prefersFullThirteenMegapixelsOverVideoResolution() {
+        val still = 4_208 to 3_120
+        val hd = 1_920 to 1_080
+        assertEquals(listOf(still, hd), preferredCaptureSizes(listOf(hd, still), ::pixels))
+    }
+
+    @Test
     fun usesTheSmallestAvailableOutputWhenAllOutputsExceedThePreferredSize() {
         val smallest = 5_184 to 3_888
         val largest = 8_192 to 6_144

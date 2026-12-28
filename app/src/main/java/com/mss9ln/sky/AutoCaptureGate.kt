@@ -11,12 +11,15 @@ private const val MATCH_RADIUS = 2
 private const val MATCH_TOLERANCE = 36
 private const val LAYOUT_CHANGE_PATCHES = 14
 private const val MAX_LAYOUT_DIFFERENCE_PERCENT = 42
+private const val FRAME_CONTRAST_TOLERANCE = 14
 
 internal class CaptureSample private constructor(
     val outline: PageQuad?,
     val tones: IntArray,
     private val contrast: IntArray,
     private val pageLight: IntArray,
+    private val frameWidth: Int,
+    private val frameContrast: ByteArray,
 ) {
     fun isStableSince(previous: CaptureSample): Boolean {
         val own = outline ?: return false
@@ -34,6 +37,13 @@ internal class CaptureSample private constructor(
             if (difference >= 80) largeChange = true
         }
         if (changed < 3 && !largeChange) return true
+        // A slightly different outline can shift tiny text across the page sampling grid.
+        // Confirm a stationary scene in viewfinder coordinates before accepting new strokes.
+        if (frameWidth == other.frameWidth && frameContrast.size == other.frameContrast.size &&
+            outline.near(other.outline) && frameContrast.indices.all {
+                abs(frameContrast[it] - other.frameContrast[it]) <= FRAME_CONTRAST_TOLERANCE
+            }
+        ) return true
         if (haveDifferentStrokes(pageLight, other.pageLight)) return samePageUnderShadow(pageLight, other.pageLight)
         return changed < LAYOUT_CHANGE_PATCHES || hasMatchingLayout(pageLight, other.pageLight)
     }
@@ -51,11 +61,36 @@ internal class CaptureSample private constructor(
                 val y = ((2 * (index / 8) + 1) * height / 16).coerceAtMost(height - 1)
                 light[y * width + x]
             }
-            if (outline == null) return CaptureSample(null, tones, IntArray(0), IntArray(0))
+            if (outline == null) return CaptureSample(null, tones, IntArray(0), IntArray(0), width, ByteArray(0))
             val pageLight = samplePage(light, width, height, outline)
-            return CaptureSample(outline, tones, pageContrast(pageLight), pageLight)
+            return CaptureSample(
+                outline, tones, pageContrast(pageLight), pageLight, width, frameContrast(light, width, height),
+            )
         }
     }
+}
+
+// Average 2x2 viewfinder cells to absorb noise. Relative horizontal and vertical contrast
+// is stable when exposure changes or a soft shadow moves. A local change must still
+// reject the match, even if it is only a single printed correction.
+private fun frameContrast(light: IntArray, width: Int, height: Int): ByteArray {
+    val result = ByteArray((width / 2) * (height / 2) * 2)
+    val above = IntArray(width / 2)
+    // Scale signed Michelson contrast to one byte. Below level 32, limit noise amplification.
+    fun relative(a: Int, b: Int) = (127 * (a - b) / maxOf(a + b, 256)).toByte()
+    var i = 0
+    for (y in 0 until height - 1 step 2) {
+        var left = 0
+        for (x in 0 until width - 1 step 2) {
+            val p = y * width + x
+            val cell = light[p] + light[p + 1] + light[p + width] + light[p + width + 1]
+            result[i++] = if (x == 0) 0 else relative(cell, left)
+            result[i++] = if (y == 0) 0 else relative(cell, above[x / 2])
+            left = cell
+            above[x / 2] = cell
+        }
+    }
+    return result
 }
 
 private fun samplePage(light: IntArray, width: Int, height: Int, outline: PageQuad): IntArray {
@@ -260,7 +295,11 @@ internal class AutoCaptureGate {
         resetStability()
     }
 
-    fun retry() = resetStability()
+    // A resumed stream must supply three fresh frames. Keep the last accepted sheet.
+    fun retry() {
+        missing = 0
+        resetStability()
+    }
 
     private fun resetStability() {
         last = null

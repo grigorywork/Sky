@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -110,10 +111,13 @@ internal fun CaptureScreen(
     val mode = if (model.canSwitchCaptureMode) model.preferences.mode else CaptureMode.PAGE
     val book = mode == CaptureMode.BOOK
     val review = model.captureReview
-    val cameraReady = ready && !shotPending && !model.busy && review == null
+    val cameraReady = ready && !shotPending && model.canSwitchDraft
     val gate = remember(chosen?.id, mode, model.preferences.autoShutter) { AutoCaptureGate() }
+    fun canCapture() = ready && !shotPending && model.canSwitchDraft && !lensSheet && !modeMenu &&
+        model.screen == SkyScreen.CAMERA && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     val capture: () -> Unit = {
-        if (ready && !shotPending && !model.busy && model.captureReview == null && !lensSheet && !modeMenu) {
+        if (canCapture()) {
             shotMode = mode
             shotPending = preview?.capture() == true
         }
@@ -123,21 +127,34 @@ internal fun CaptureScreen(
     LaunchedEffect(preview, cameraReady, gate, autoCapture, lensSheet, modeMenu) {
         val camera = preview ?: return@LaunchedEffect
         if (!cameraReady || !autoCapture || lensSheet || modeMenu) return@LaunchedEffect
+        gate.retry()
         val analysis = CameraAnalysis()
-        var lastFrame = 0L
+        var lastFrame = camera.frameNumber
+        var lastSampleAt = android.os.SystemClock.elapsedRealtime()
         try {
             while (isActive) {
                 delay(340)
                 val frameNumber = camera.frameNumber
-                if (frameNumber == lastFrame || shotPending || model.busy || model.captureReview != null) continue
+                if (!canCapture()) {
+                    gate.retry()
+                    continue
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSampleAt > 1_000L) gate.retry()
+                if (frameNumber == lastFrame) continue
                 lastFrame = frameNumber
-                val sample = analysis.sample(camera) ?: continue
-                if (gate.ready(sample)) capture()
+                lastSampleAt = now
+                val sample = analysis.sample(camera)
+                if (sample == null || !canCapture()) gate.retry()
+                else if (gate.ready(sample)) capture()
             }
         } finally {
             analysis.close()
         }
     }
+
+    // Keep ownership of the camera until its JPEG has been handed off and saved.
+    BackHandler(shotPending || model.busy) {}
 
     LaunchedEffect(lensSheet, lenses) {
         if (lensSheet && lenses != null && available.size < 2) onLensSheet(false)
@@ -186,7 +203,7 @@ internal fun CaptureScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (model.cameraBack) {
-                SkyAction(Icons.Filled.Close, "К страницам", onClick = model::backFromCamera)
+                SkyAction(Icons.Filled.Close, "К страницам", enabled = !shotPending && !model.busy, onClick = model::backFromCamera)
             } else {
                 Text("Sky", color = Color.White, style = MaterialTheme.typography.titleLarge)
             }

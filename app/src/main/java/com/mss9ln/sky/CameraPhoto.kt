@@ -10,8 +10,6 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 internal const val CAMERA_JPEG_QUALITY = 96
-// Include regular 4096 × 3072 and 4160 × 3120 still outputs from rear cameras.
-internal const val MAX_CAPTURE_JPEG_PIXELS = 13_000_000L
 
 internal fun Image.writeCameraJpeg(photo: File, orientation: Int) {
     when (format) {

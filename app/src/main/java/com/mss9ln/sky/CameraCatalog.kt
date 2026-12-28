@@ -31,6 +31,8 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
+// Include 4208 × 3120 stills without raising the editor's full-frame decoding budget.
+private const val MAX_CAPTURE_JPEG_PIXELS = 13_200_000L
 private const val ULTRAWIDE_RATIO = 0.85f
 private const val TELEPHOTO_RATIO = 1.25f
 

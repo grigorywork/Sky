@@ -37,6 +37,7 @@ internal class CameraPreview(
     private var shotRequested = false
     private var retries = 0
     private var showFirstFrame = true
+    private var configuredRotation = -1
     var frameNumber = 0L
         private set
     private val reconnect = Runnable {
@@ -92,6 +93,8 @@ internal class CameraPreview(
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        // A 180° rotation need not resize the TextureView.
+        if (configuredRotation != display?.rotation) configureTransform()
         frameNumber++
         if (showFirstFrame && worker != null) {
             showFirstFrame = false
@@ -172,7 +175,8 @@ internal class CameraPreview(
 
     private fun configureTransform() {
         if (width == 0 || height == 0) return
-        val rotation = rotationDegrees(display?.rotation ?: Surface.ROTATION_0)
+        configuredRotation = display?.rotation ?: Surface.ROTATION_0
+        val rotation = rotationDegrees(configuredRotation)
         val relative = (lens.orientation - rotation + 360) % 180
         val (imageWidth, imageHeight) = if (relative == 90) {
             lens.preview.height to lens.preview.width
