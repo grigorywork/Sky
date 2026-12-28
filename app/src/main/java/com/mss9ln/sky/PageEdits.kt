@@ -1,31 +1,17 @@
 package com.mss9ln.sky
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -39,12 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -71,79 +51,6 @@ internal fun AdjustmentsDialog(file: File, page: Page, onDismiss: () -> Unit, on
         confirmButton = { SkyTextButton(onClick = { onDone(tones) }) { Text("Готово") } },
         dismissButton = { SkyTextButton(onClick = onDismiss) { Text("Отмена") } },
     )
-}
-
-@Composable
-internal fun SpotEditor(file: File, page: Page, onDismiss: () -> Unit, onDone: (List<PageSpot>) -> Unit) {
-    var spots by remember(page.id) { mutableStateOf(page.spots) }
-    val bitmap by pageBitmap(file, page.copy(spots = emptyList(), marks = emptyList()), 1100)
-    val image = bitmap?.getOrNull()
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            SkyAction(Icons.Filled.Close, "Отмена", onClick = onDismiss)
-            Text("Очистка", style = MaterialTheme.typography.titleLarge)
-        }
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (image != null) {
-                val aspect = image.width.toFloat() / image.height
-                val visibleWidth = minOf(maxWidth, maxHeight * aspect)
-                Box(Modifier.size(visibleWidth, visibleWidth / aspect)) {
-                    Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                    val crop = page.crop
-                    val cropW = crop.right - crop.left
-                    val cropH = crop.bottom - crop.top
-                    Canvas(Modifier.fillMaxSize().pointerInput(image, crop) {
-                        detectTapGestures { point ->
-                            val x = (point.x / size.width).coerceIn(0f, 1f)
-                            val y = (point.y / size.height).coerceIn(0f, 1f)
-                            val radius = minOf(image.width, image.height) * .023f
-                            val color = surroundingColor(image, x * image.width, y * image.height, radius)
-                            spots = spots + PageSpot(
-                                crop.left + x * cropW, crop.top + y * cropH,
-                                radius / image.width * cropW, radius / image.height * cropH, color,
-                            )
-                        }
-                    }) {
-                        for (spot in spots) {
-                            val radiusX = spot.rx / cropW * size.width
-                            val radiusY = spot.ry / cropH * size.height
-                            val x = (spot.x - crop.left) / cropW * size.width
-                            val y = (spot.y - crop.top) / cropH * size.height
-                            drawOval(Color(spot.color), Offset(x - radiusX, y - radiusY), Size(radiusX * 2f, radiusY * 2f))
-                        }
-                    }
-                }
-            } else if (bitmap?.isFailure == true) {
-                Text("Страница не открылась")
-            }
-        }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            SkyTextButton(onClick = { spots = spots.dropLast(1) }, enabled = spots.isNotEmpty()) { Text("Убрать точку") }
-            SkyButton(onClick = { onDone(spots) }, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Готово")
-            }
-        }
-    }
-}
-
-private fun surroundingColor(image: Bitmap, x: Float, y: Float, radius: Float): Int {
-    val reach = radius * 1.65f
-    val samples = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1, -1 to -1, 1 to 1, -1 to 1, 1 to -1)
-    return samples.map { (dx, dy) ->
-        image.getPixel(
-            (x + dx * reach).roundToInt().coerceIn(0, image.width - 1),
-            (y + dy * reach).roundToInt().coerceIn(0, image.height - 1),
-        )
-    }.sortedBy { color ->
-        android.graphics.Color.red(color) * 77 + android.graphics.Color.green(color) * 150 +
-            android.graphics.Color.blue(color) * 29
-    }[4]
 }
 
 @Composable
