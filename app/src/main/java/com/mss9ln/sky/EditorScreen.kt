@@ -75,7 +75,6 @@ internal fun EditorScreen(
     var paperMenu by rememberSaveable { mutableStateOf(false) }
     var shareName by rememberSaveable { mutableStateOf<String?>(null) }
     var draftsOpen by rememberSaveable { mutableStateOf(false) }
-    var tonesOpen by remember { mutableStateOf(false) }
     var navigatorOpen by remember { mutableStateOf(false) }
     val page = model.current
     val enabled = model.readyForImport
@@ -178,7 +177,7 @@ internal fun EditorScreen(
                     }
                     EditorTools(
                         model, page, enabled, filterColumns, actionSpacing,
-                        onPaper = { paperMenu = true }, onTones = { tonesOpen = true },
+                        onPaper = { paperMenu = true }, onTones = model::showTones,
                     )
                     AnimatedVisibility(
                         visible = multiplePages,
@@ -285,11 +284,9 @@ internal fun EditorScreen(
         )
     }
 
-    if (tonesOpen && page != null) {
-        AdjustmentsDialog(model.source(page), page, onDismiss = { tonesOpen = false }) { adjustment ->
-            tonesOpen = false
-            model.tones(adjustment)
-        }
+    val tones = model.pageEdit as? PageEditSession.Tones
+    if (tones != null) {
+        AdjustmentsDialog(model.source(tones.page), tones) { model.finishPageEdit(tones, it) }
     }
 
     if (navigatorOpen) {

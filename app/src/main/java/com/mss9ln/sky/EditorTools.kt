@@ -1,5 +1,6 @@
 package com.mss9ln.sky
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
@@ -74,6 +75,9 @@ internal fun EditorTools(
     }
     val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
     val editingGroup = group.size > 1
+    BackHandler(expanded && !picker && !confirmRemove) {
+        if (editingGroup) chosen = emptyList() else model.toggleEditingTools()
+    }
     val arrow = animateFloatAsState(if (expanded) 180f else 0f, skyTween(PANEL_OPEN_MS), label = "Editing tools arrow")
     Column(Modifier.fillMaxWidth()) {
         SkyTonalButton(

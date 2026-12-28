@@ -317,27 +317,16 @@ private fun SkyDestination(
                 },
             )
         }
-        SkyScreen.CLEANUP -> model.current?.let { page ->
-            SpotEditor(
-                file = model.source(page),
-                page = page,
-                onDismiss = { model.show(SkyScreen.EDITOR) },
-                onDone = { spots ->
-                    model.clean(spots)
-                    model.show(SkyScreen.EDITOR)
-                },
-            )
-        }
-        SkyScreen.MARKUP -> model.current?.let { page ->
-            MarkupEditor(
-                file = model.source(page),
-                page = page,
-                onDismiss = { model.show(SkyScreen.EDITOR) },
-                onDone = { marks ->
-                    model.annotate(marks)
-                    model.show(SkyScreen.EDITOR)
-                },
-            )
+        SkyScreen.CLEANUP, SkyScreen.MARKUP -> when (val session = model.pageEdit) {
+            is PageEditSession.Cleanup -> SpotEditor(model.source(session.page), session) {
+                model.finishPageEdit(session, it)
+            }
+            is PageEditSession.Markup -> MarkupEditor(model.source(session.page), session) {
+                model.finishPageEdit(session, it)
+            }
+            else -> LaunchedEffect(destination) {
+                if (model.screen == destination) model.show(SkyScreen.EDITOR)
+            }
         }
         SkyScreen.SETTINGS -> SettingsScreen(
             preferences = model.preferences,

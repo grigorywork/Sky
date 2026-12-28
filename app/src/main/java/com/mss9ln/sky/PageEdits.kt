@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
@@ -17,39 +19,50 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AdjustmentsDialog(file: File, page: Page, onDismiss: () -> Unit, onDone: (ToneAdjustments) -> Unit) {
-    var brightness by remember(page.id) { mutableFloatStateOf(page.tones.brightness.toFloat()) }
-    var contrast by remember(page.id) { mutableFloatStateOf(page.tones.contrast.toFloat()) }
-    val tones = ToneAdjustments(brightness.roundToInt(), contrast.roundToInt())
+internal fun AdjustmentsDialog(file: File, edit: PageEditSession.Tones, onFinish: (Boolean) -> Unit) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { onFinish(false) },
         title = { Text("Яркость и контраст") },
         text = {
-            Column {
-                PreviewImage(file, page.copy(tones = tones), 420, Modifier.fillMaxWidth().height(126.dp))
-                Text("Яркость")
-                Slider(value = brightness, onValueChange = { brightness = it }, valueRange = -60f..60f)
-                Text("Контраст")
-                Slider(value = contrast, onValueChange = { contrast = it }, valueRange = -60f..60f)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                PreviewImage(file, edit.result(), 420, Modifier.fillMaxWidth().height(126.dp))
+                ToneSlider("Яркость", edit.brightness) { edit.brightness = it }
+                ToneSlider("Контраст", edit.contrast) { edit.contrast = it }
             }
         },
-        confirmButton = { SkyTextButton(onClick = { onDone(tones) }) { Text("Готово") } },
-        dismissButton = { SkyTextButton(onClick = onDismiss) { Text("Отмена") } },
+        confirmButton = { SkyTextButton(onClick = { onFinish(true) }) { Text("Готово") } },
+        dismissButton = { SkyTextButton(onClick = { onFinish(false) }) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun ToneSlider(label: String, value: Float, onChange: (Float) -> Unit) {
+    Text(label, Modifier.clearAndSetSemantics {})
+    Slider(
+        value = value,
+        onValueChange = onChange,
+        valueRange = -60f..60f,
+        modifier = Modifier.semantics {
+            contentDescription = label
+            stateDescription = value.roundToInt().toString()
+        },
     )
 }
 

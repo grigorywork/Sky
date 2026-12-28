@@ -49,8 +49,7 @@ private fun PageOverlayEditor(
     removeLabel: String,
     canRemove: Boolean,
     onRemove: () -> Unit,
-    onDismiss: () -> Unit,
-    onDone: () -> Unit,
+    onFinish: (Boolean) -> Unit,
     tools: @Composable () -> Unit = {},
     overlay: @Composable (Bitmap) -> Unit,
 ) {
@@ -61,7 +60,7 @@ private fun PageOverlayEditor(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            SkyAction(Icons.Filled.Close, "Отмена", onClick = onDismiss)
+            SkyAction(Icons.Filled.Close, "Отмена", onClick = { onFinish(false) })
             Text(title, style = MaterialTheme.typography.titleLarge)
         }
         Box(
@@ -80,7 +79,7 @@ private fun PageOverlayEditor(
         tools()
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             SkyTextButton(onClick = onRemove, enabled = canRemove) { Text(removeLabel) }
-            SkyButton(onClick = onDone, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
+            SkyButton(onClick = { onFinish(true) }, enabled = image != null, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Готово")
             }
         }
@@ -88,34 +87,33 @@ private fun PageOverlayEditor(
 }
 
 @Composable
-internal fun SpotEditor(file: File, page: Page, onDismiss: () -> Unit, onDone: (List<PageSpot>) -> Unit) {
-    var spots by remember(page.id) { mutableStateOf(page.spots) }
+internal fun SpotEditor(file: File, edit: PageEditSession.Cleanup, onFinish: (Boolean) -> Unit) {
+    val page = edit.page
     PageOverlayEditor(
         file = file,
         preview = page.copy(spots = emptyList(), marks = emptyList()),
         title = "Очистка",
         removeLabel = "Убрать точку",
-        canRemove = spots.isNotEmpty(),
-        onRemove = { spots = spots.dropLast(1) },
-        onDismiss = onDismiss,
-        onDone = { onDone(spots) },
+        canRemove = edit.spots.isNotEmpty(),
+        onRemove = { edit.spots = edit.spots.dropLast(1) },
+        onFinish = onFinish,
     ) { image ->
         val crop = page.crop
         val cropW = crop.right - crop.left
         val cropH = crop.bottom - crop.top
-        Canvas(Modifier.fillMaxSize().pointerInput(image, crop) {
+        Canvas(Modifier.fillMaxSize().pointerInput(edit, image) {
             detectTapGestures { point ->
                 val x = (point.x / size.width).coerceIn(0f, 1f)
                 val y = (point.y / size.height).coerceIn(0f, 1f)
                 val radius = minOf(image.width, image.height) * .023f
                 val color = surroundingColor(image, x * image.width, y * image.height, radius)
-                spots = spots + PageSpot(
+                edit.spots = edit.spots + PageSpot(
                     crop.left + x * cropW, crop.top + y * cropH,
                     radius / image.width * cropW, radius / image.height * cropH, color,
                 )
             }
         }) {
-            for (spot in spots) {
+            for (spot in edit.spots) {
                 val radiusX = spot.rx / cropW * size.width
                 val radiusY = spot.ry / cropH * size.height
                 val x = (spot.x - crop.left) / cropW * size.width
@@ -141,26 +139,25 @@ private fun surroundingColor(image: Bitmap, x: Float, y: Float, radius: Float): 
 }
 
 @Composable
-internal fun MarkupEditor(file: File, page: Page, onDismiss: () -> Unit, onDone: (List<PageMark>) -> Unit) {
-    var marks by remember(page.id) { mutableStateOf(page.marks) }
-    var draft by remember(page.id) { mutableStateOf<PageMark?>(null) }
-    var tool by remember { mutableStateOf(MarkTool.LINE) }
+internal fun MarkupEditor(file: File, edit: PageEditSession.Markup, onFinish: (Boolean) -> Unit) {
+    val page = edit.page
+    var draft by remember(edit) { mutableStateOf<PageMark?>(null) }
+    val tool = edit.tool
     val crop = page.crop
     PageOverlayEditor(
         file = file,
         preview = page.copy(marks = emptyList()),
         title = "Пометки",
         removeLabel = "Убрать",
-        canRemove = marks.isNotEmpty(),
-        onRemove = { marks = marks.dropLast(1) },
-        onDismiss = onDismiss,
-        onDone = { onDone(marks) },
+        canRemove = edit.marks.isNotEmpty(),
+        onRemove = { edit.marks = edit.marks.dropLast(1) },
+        onFinish = onFinish,
         tools = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MarkTool.entries.forEach { option ->
                     FilterChip(
                         selected = tool == option,
-                        onClick = { tool = option },
+                        onClick = { edit.tool = option },
                         label = { Text(option.title) },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     )
@@ -168,7 +165,7 @@ internal fun MarkupEditor(file: File, page: Page, onDismiss: () -> Unit, onDone:
             }
         },
     ) { image ->
-        Canvas(Modifier.fillMaxSize().pointerInput(tool, crop, image) {
+        Canvas(Modifier.fillMaxSize().pointerInput(edit, tool, image) {
             fun corner(point: Offset): PageCorner {
                 val x = (point.x / size.width).coerceIn(0f, 1f)
                 val y = (point.y / size.height).coerceIn(0f, 1f)
@@ -181,7 +178,7 @@ internal fun MarkupEditor(file: File, page: Page, onDismiss: () -> Unit, onDone:
                 },
                 onDragEnd = {
                     draft?.let { mark ->
-                        if (hypot(mark.end.x - mark.start.x, mark.end.y - mark.start.y) >= .008f) marks = marks + mark
+                        if (hypot(mark.end.x - mark.start.x, mark.end.y - mark.start.y) >= .008f) edit.marks = edit.marks + mark
                     }
                     draft = null
                 },
@@ -191,7 +188,7 @@ internal fun MarkupEditor(file: File, page: Page, onDismiss: () -> Unit, onDone:
                 draft = draft?.copy(end = corner(change.position))
             }
         }) {
-            val all = draft?.let { marks + it } ?: marks
+            val all = draft?.let { edit.marks + it } ?: edit.marks
             drawIntoCanvas { canvas -> drawPageMarks(canvas.nativeCanvas, all, crop, size.width, size.height) }
         }
     }

@@ -1,6 +1,11 @@
 package com.mss9ln.sky
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +52,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,10 +95,19 @@ internal fun CaptureScreen(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var allowed by remember { mutableStateOf(context.hasCameraPermission()) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    val activity = LocalActivity.current
+    var useSettings by rememberSaveable { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed = granted
+        // Before the first request Android also reports no rationale.
+        useSettings = !granted && activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == false
+    }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) allowed = context.hasCameraPermission()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                allowed = context.hasCameraPermission()
+                if (allowed) useSettings = false
+            }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
@@ -237,8 +252,18 @@ internal fun CaptureScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when {
-                !allowed -> SkyButton(onClick = { permission.launch(Manifest.permission.CAMERA) }) {
-                    Text("Разрешить камеру")
+                !allowed -> SkyButton(onClick = {
+                    if (useSettings) {
+                        val uri = Uri.fromParts("package", context.packageName, null)
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+                        } catch (_: ActivityNotFoundException) {
+                            useSettings = false
+                            model.showMessage("Настройки недоступны")
+                        }
+                    } else permission.launch(Manifest.permission.CAMERA)
+                }) {
+                    Text(if (useSettings) "Открыть настройки" else "Разрешить камеру")
                 }
                 error != null -> {
                     Text(

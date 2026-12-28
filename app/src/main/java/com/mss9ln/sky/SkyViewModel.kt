@@ -188,6 +188,8 @@ internal class SkyViewModel(
         ) SkyScreen.EDITOR else SkyScreen.CAMERA,
     )
         private set
+    private var pendingPageEdit by mutableStateOf<PageEditSession?>(null)
+    val pageEdit get() = pendingPageEdit?.takeIf { it.matches(activeDraft, current) }
     var editingToolsOpen by mutableStateOf(false)
         private set
     var pages by mutableStateOf<List<Page>>(emptyList())
@@ -305,6 +307,11 @@ internal class SkyViewModel(
     }
 
     fun show(destination: SkyScreen) {
+        pendingPageEdit = when (destination) {
+            SkyScreen.CLEANUP -> PageEditSession.Cleanup(activeDraft, current ?: return)
+            SkyScreen.MARKUP -> PageEditSession.Markup(activeDraft, current ?: return)
+            else -> null
+        }
         captureReview = null
         if (destination == SkyScreen.SETTINGS) {
             settingsBack = screen
@@ -344,6 +351,7 @@ internal class SkyViewModel(
 
     fun select(id: String) {
         if (selection != id && pages.any { it.id == id }) {
+            pendingPageEdit = null
             selection = id
             rememberDraftPosition()
         }
@@ -545,9 +553,20 @@ internal class SkyViewModel(
     fun filter(filter: PageFilter) = edit { it.copy(filter = filter) }
     fun crop(crop: Crop, perspective: PageQuad?) = edit { it.copy(crop = crop, perspective = perspective) }
     fun paperSize(size: PaperSize?) = edit { it.copy(paperSize = size) }
-    fun tones(tones: ToneAdjustments) = edit { it.copy(tones = tones) }
-    fun clean(spots: List<PageSpot>) = edit { it.copy(spots = spots) }
-    fun annotate(marks: List<PageMark>) = edit { it.copy(marks = marks) }
+
+    fun showTones() {
+        if (screen != SkyScreen.EDITOR || !canEdit()) return
+        pendingPageEdit = PageEditSession.Tones(activeDraft, current ?: return)
+    }
+
+    fun finishPageEdit(session: PageEditSession, save: Boolean) {
+        if (session !== pageEdit) return
+        if (save) {
+            if (!canEdit()) return
+            edit { session.result() }
+        }
+        show(SkyScreen.EDITOR)
+    }
 
     fun copyPageText() {
         val page = current ?: return
