@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 
 internal const val SCREEN_MOTION_MS = 220
-internal const val PAGE_MOTION_MS = 165
+internal const val PAGE_MOTION_MS = 185
 internal const val PANEL_OPEN_MS = 195
 
 internal fun <T> skyTween(duration: Int): TweenSpec<T> =

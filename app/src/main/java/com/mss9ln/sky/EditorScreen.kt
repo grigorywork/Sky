@@ -185,7 +185,7 @@ internal fun EditorScreen(
                         enter = skyOpenPanel(),
                         exit = skyClosePanel(),
                     ) {
-                        EditorPageStrip(model, enabled, selectedIndex)
+                        key(model.activeDraft) { EditorPageStrip(model, enabled, selectedIndex) }
                     }
                 }
                 Row(

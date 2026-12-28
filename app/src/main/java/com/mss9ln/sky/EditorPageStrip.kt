@@ -3,7 +3,9 @@ package com.mss9ln.sky
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val ThumbnailWidth = 64.dp
@@ -49,11 +52,19 @@ private val ThumbnailSpacing = 5.dp
 
 @Composable
 internal fun EditorPageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
-    val strip = rememberLazyListState()
+    val strip = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
     val thumbnailEdge = with(LocalDensity.current) { (EditorPageStripHeight - 6.dp).toPx() * 1.2f }
         .roundToInt().coerceIn(160, 400)
     LaunchedEffect(index) {
-        if (index >= 0 && strip.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        if (index < 0) return@LaunchedEffect
+        val layout = strip.layoutInfo
+        val selected = layout.visibleItemsInfo.find { it.index == index }
+        if (selected != null && selected.offset >= layout.viewportStartOffset &&
+            selected.offset + selected.size <= layout.viewportEndOffset
+        ) return@LaunchedEffect
+        if (abs(index - strip.firstVisibleItemIndex) > layout.visibleItemsInfo.size + 2) {
+            strip.scrollToItem(index)
+        } else {
             strip.animateScrollToItem(index)
         }
     }
@@ -80,7 +91,7 @@ internal fun EditorPageStrip(model: SkyViewModel, enabled: Boolean, index: Int) 
                 }
             }
             val frame = RoundedCornerShape(10.dp)
-            val outline by animateColorAsState(
+            val outline = animateColorAsState(
                 if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                 skyTween(PAGE_MOTION_MS), label = "Selected page",
             )
@@ -93,7 +104,17 @@ internal fun EditorPageStrip(model: SkyViewModel, enabled: Boolean, index: Int) 
                     .size(ThumbnailWidth, EditorPageStripHeight).zIndex(if (lifted) 1f else 0f)
                     .graphicsLayer { translationX = offset }.clip(frame)
                     .skyClickable { model.select(page.id) }
-                    .background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, outline, frame)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .drawWithCache {
+                        // The shape already clips the outer half. Invalidate only drawing on each tick.
+                        val stroke = Stroke(width = 3.dp.toPx())
+                        val radius = CornerRadius(10.dp.toPx())
+                        onDrawWithContent {
+                            drawContent()
+                            val color = outline.value
+                            if (color.alpha > 0f) drawRoundRect(color, cornerRadius = radius, style = stroke)
+                        }
+                    }
                     .semantics { contentDescription = "Страница " + (position + 1); this.selected = selected }
                     .pointerInput(page.id, enabled) {
                         if (enabled) {

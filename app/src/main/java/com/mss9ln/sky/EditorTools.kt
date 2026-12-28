@@ -1,6 +1,7 @@
 package com.mss9ln.sky
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -90,7 +91,10 @@ internal fun EditorTools(
             enter = skyOpenPanel(),
             exit = skyClosePanel(),
         ) {
-            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                Modifier.padding(top = 4.dp).animateContentSize(skyTween(PANEL_OPEN_MS)),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 if (editingGroup) {
                     Text("Выбрано ${group.size}", Modifier.align(Alignment.CenterHorizontally))
                 } else {
