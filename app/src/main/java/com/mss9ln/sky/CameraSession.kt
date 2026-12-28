@@ -255,6 +255,7 @@ internal class CameraSession(
     }
 
     fun setTorch(enabled: Boolean, onSet: (Boolean) -> Unit) {
+        if (!::handler.isInitialized || closed.get()) return
         handler.post {
             val camera = device ?: return@post
             val active = session ?: return@post

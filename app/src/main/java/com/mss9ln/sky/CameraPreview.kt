@@ -97,15 +97,17 @@ internal class CameraPreview(
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        // After pause/resume the old owner can still deliver a frame to this texture
+        // while the new session waits for CameraDevice.onClosed in CameraQueue.
+        if (worker == null || !sessionReady) return
         // A 180° rotation need not resize the TextureView.
         if (configuredRotation != display?.rotation) configureTransform()
         frameNumber++
-        if (worker == null) return
         if (framesSinceOpen < 3) framesSinceOpen++
         if (framesSinceOpen == 1) {
             removeCallbacks(firstFrameTimeout)
             animate().alpha(1f).setDuration(170).setInterpolator(DecelerateInterpolator()).start()
-            if (sessionReady) onReady(true)
+            onReady(true)
         }
         // A provider can report onConfigured and disconnect before sending an image.
         if (framesSinceOpen == 3 && retries > 0) retries = 0

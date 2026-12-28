@@ -95,6 +95,8 @@ internal object DocumentEdges {
     ): PageQuad? {
         var best: List<Pixel>? = null
         var bestArea = 0f
+        var bestHull = emptyList<Pixel>()
+        var bestCount = 0
         for (bright in listOf(true, false)) {
             for (start in light.indices) {
                 if (visited[start] || (light[start] > threshold) != bright) continue
@@ -131,27 +133,58 @@ internal object DocumentEdges {
                 val outlineArea = area(hull)
                 val quad = quadrilateral(hull)
                 val quadArea = area(quad)
-                val shortest = quad.indices.minOf { i ->
-                    val a = quad[i]
-                    val b = quad[(i + 1) % quad.size]
-                    hypot((a.x - b.x).toFloat(), (a.y - b.y).toFloat())
-                }
                 if (quadArea > bestArea && quadArea >= outlineArea * .86f &&
-                    tail / quadArea in .68f..1.17f && shortest > minOf(width, height) * .18f
+                    tail / quadArea in .68f..1.17f && longEnough(quad, width, height)
                 ) {
+                    bestHull = hull
+                    bestCount = tail
                     best = quad
                     bestArea = quadArea
                 }
             }
         }
         val corners = best ?: return null
+        val refiner = PageEdgeRefinement(light, width, height)
+        corners.toQuad(width, height)?.let { shape ->
+            refiner.refine(shape, consistentDirection)?.let { return it }
+        }
+
+        // A closed frame can look like a sheet from its inside. Only recover
+        // a rejected contour if some background is visible at a frame corner.
+        val first = corners.first()
+        val bright = light[first.y * width + first.x] > threshold
+        val frame = intArrayOf(0, width - 1, light.size - width, light.lastIndex)
+        if (frame.all { (light[it] > threshold) == bright }) return null
+
+        // A short pixel step can hide a real corner during hull simplification.
+        // Retry rejected edges only. Keep the two neighbours fixed and restore
+        // the point farthest from their diagonal on the same side of the hull.
+        val restored = corners.toMutableList()
+        for (i in restored.indices) {
+            val a = restored[(i + 3) % 4]
+            val b = restored[(i + 1) % 4]
+            val point = bestHull.maxBy { cross(a, it, b) }
+            if (cross(a, point, b) > cross(a, restored[i], b)) restored[i] = point
+        }
+        if (restored == corners || bestCount / area(restored) < .68f || !longEnough(restored, width, height)) return null
+        val shape = restored.toQuad(width, height) ?: return null
+        return refiner.refine(shape, consistentDirection = true)
+    }
+
+    private fun longEnough(quad: List<Pixel>, width: Int, height: Int) = quad.indices.all { i ->
+        val a = quad[i]
+        val b = quad[(i + 1) % quad.size]
+        hypot((a.x - b.x).toFloat(), (a.y - b.y).toFloat()) > minOf(width, height) * .18f
+    }
+
+    private fun List<Pixel>.toQuad(width: Int, height: Int): PageQuad? {
+        val corners = this
         val start = corners.indices.minBy { index -> corners[index].x + corners[index].y }
         val ordered = List(4) { i ->
             val point = corners[(start + i) % corners.size]
             PageCorner(point.x / (width - 1f), point.y / (height - 1f))
         }
-        val shape = runCatching { PageQuad(ordered[0], ordered[1], ordered[2], ordered[3]) }.getOrNull() ?: return null
-        return PageEdgeRefinement(light, width, height).refine(shape, consistentDirection)
+        return runCatching { PageQuad(ordered[0], ordered[1], ordered[2], ordered[3]) }.getOrNull()
     }
 
     private fun separation(bins: IntArray, count: Int, minimumContrast: Int): Int? {
