@@ -43,12 +43,68 @@ class CameraCatalogTest {
     }
 
     @Test
+    fun rejectedTwelveMegapixelStreamFallsBackToEightBeforeVideoAndVga() {
+        val full = 4_032 to 3_024
+        val medium = 3_264 to 2_448
+        val hd = 1_920 to 1_080
+        val vga = 640 to 480
+        val sizes = listOf(vga, full, medium, full, hd)
+        assertEquals(listOf(full, medium, hd, vga), preferredCaptureSizes(sizes, ::pixels))
+    }
+
+    @Test
+    fun slowJpegStreamOnlyLeadsWhenItImprovesDetailWithinTheLimit() {
+        val large = 8_192 to 6_144
+        val high = 4_208 to 3_120
+        val normal = 4_032 to 3_024
+        val hd = 1_920 to 1_080
+        val slow = listOf(large, high, normal, high)
+        assertEquals(listOf(high, normal, hd), preferredCaptureSizes(listOf(normal, hd), ::pixels, slow))
+        assertEquals(listOf(high, hd), preferredCaptureSizes(listOf(hd), ::pixels, slow))
+        assertEquals(listOf(high), preferredCaptureSizes(emptyList(), ::pixels, slow))
+        assertEquals(listOf(high), preferredCaptureSizes(listOf(high), ::pixels, slow))
+        assertEquals(listOf(normal), preferredCaptureSizes(listOf(normal), ::pixels, listOf(large, hd)))
+    }
+
+    @Test
+    fun limitsConfigurationAttemptsEvenWithManyAdvertisedSizes() {
+        val high = 4_208 to 3_120
+        val normal = 4_096 to 3_072
+        val compatible = 4_032 to 3_024
+        val medium = 3_840 to 2_160
+        val small = 2_304 to 1_728
+        val regular = listOf(
+            normal, compatible, 4_000 to 3_000, medium, 3_264 to 2_448,
+            small, 1_920 to 1_080, 1_280 to 960, 640 to 480,
+        )
+        val expected = listOf(high, normal, compatible, medium, small)
+        assertEquals(expected, preferredCaptureSizes(regular, ::pixels, listOf(high)))
+        assertEquals(expected, preferredCaptureSizes(regular.reversed(), ::pixels, listOf(high)))
+    }
+
+    @Test
     fun usesTheSmallestAvailableOutputWhenAllOutputsExceedThePreferredSize() {
         val smallest = 5_184 to 3_888
         val largest = 8_192 to 6_144
 
         assertEquals(listOf(smallest), preferredCaptureSizes(listOf(largest, smallest), ::pixels))
         assertTrue(preferredCaptureSizes(emptyList(), ::pixels).isEmpty())
+        assertTrue(preferredCaptureSizes(listOf(largest, 0 to 480), ::pixels, listOf(smallest)).isEmpty())
+    }
+
+    @Test
+    fun physicalYuvFallbackKeepsDetailAndUsesEvenDimensions() {
+        val vga = 640 to 480
+        val hd = 1_920 to 1_080
+        val matching = 1_600 to 1_200
+        val invalid = listOf(4_032 to 3_024, 2_001 to 1_500, 2_000 to 1_501, 0 to 480, -2 to -2)
+        fun select(sizes: List<Pair<Int, Int>>, aspect: Float? = 4f / 3) =
+            preferredYuvSize(invalid + sizes, aspect, { it.first }, { it.second })
+        assertEquals(hd, select(listOf(vga, hd)))
+        assertEquals(matching, select(listOf(vga, matching, hd)))
+        assertEquals(hd, select(listOf(vga, matching, hd), aspect = null))
+        assertEquals(vga, select(listOf(vga)))
+        assertEquals(null, select(emptyList()))
     }
 
     @Test

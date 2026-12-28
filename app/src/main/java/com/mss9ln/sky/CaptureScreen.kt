@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
@@ -51,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -115,16 +117,18 @@ internal fun CaptureScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    val lenses by availableCameraLenses(allowed)
+    var refresh by remember { mutableIntStateOf(0) }
+    val lenses by availableCameraLenses(allowed, refresh)
     val available = lenses.orEmpty()
-    val chosen = available.preferredLens(model.preferences.lens)
-    var ready by remember(chosen?.id) { mutableStateOf(false) }
-    var error by remember(chosen?.id) { mutableStateOf<String?>(null) }
-    var preview by remember(chosen?.id) { mutableStateOf<CameraPreview?>(null) }
+    val requested = model.preferences.lens
+    val chosen = available.preferredLens(requested)
+    var ready by remember(chosen, refresh) { mutableStateOf(false) }
+    var error by remember(chosen, refresh) { mutableStateOf<String?>(null) }
+    var preview by remember(chosen, refresh) { mutableStateOf<CameraPreview?>(null) }
     var modeMenu by remember { mutableStateOf(false) }
-    var torch by remember(chosen?.id) { mutableStateOf(false) }
+    var torch by remember(chosen, refresh) { mutableStateOf(false) }
     var shotMode by remember { mutableStateOf(CaptureMode.PAGE) }
-    var shotPending by remember(chosen?.id) { mutableStateOf(false) }
+    var shotPending by remember(chosen, refresh) { mutableStateOf(false) }
     val mode = if (model.canSwitchCaptureMode) model.preferences.mode else CaptureMode.PAGE
     val book = mode == CaptureMode.BOOK
     val review = model.captureReview
@@ -147,9 +151,11 @@ internal fun CaptureScreen(
         gate.retry()
         val analysis = CameraAnalysis()
         var lastFrame = camera.frameNumber
+        var wait = 150L
         try {
             while (isActive) {
-                delay(340)
+                delay(wait)
+                wait = AUTO_SAMPLE_PERIOD_MS
                 val frameNumber = camera.frameNumber
                 if (!canCapture()) continue
                 if (frameNumber == lastFrame) {
@@ -157,10 +163,17 @@ internal fun CaptureScreen(
                     continue
                 }
                 lastFrame = frameNumber
-                val sample = analysis.sample(camera)
+                val started = SystemClock.elapsedRealtime()
+                val next = gate.snapshot()
+                val trigger = analysis.evaluate(camera, next)
+                wait = nextSampleDelay(SystemClock.elapsedRealtime() - started)
                 if (!canCapture()) continue
-                if (sample == null) gate.missedFrame()
-                else if (gate.ready(sample)) capture()
+                if (trigger == null) {
+                    gate.missedFrame()
+                    continue
+                }
+                gate.accept(next)
+                if (trigger) capture()
             }
         } finally {
             analysis.close()
@@ -173,11 +186,16 @@ internal fun CaptureScreen(
     LaunchedEffect(lensSheet, lenses) {
         if (lensSheet && lenses != null && available.size < 2) onLensSheet(false)
     }
+    LaunchedEffect(chosen?.id, requested) {
+        if (requested != null && chosen?.primary == true && chosen.id != requested) {
+            model.showMessage("Объектив недоступен. Включена основная камера")
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF142231))) {
         val shortViewport = maxHeight < 264.dp
         if (allowed && chosen != null) {
-            key(chosen.id) {
+            key(chosen, refresh) {
                 LivePreview(
                     chosen,
                     onView = { preview = it },
@@ -273,7 +291,9 @@ internal fun CaptureScreen(
                         color = Color.White,
                         textAlign = TextAlign.Center,
                     )
-                    if (!ready && chosen?.primary == false) {
+                    if (!ready && chosen?.primary == true) {
+                        SkyTonalButton(onClick = { refresh++ }) { Text("Повторить") }
+                    } else if (!ready && chosen?.primary == false) {
                         available.firstOrNull(Lens::primary)?.let { primary ->
                             SkyTonalButton(
                                 onClick = { model.preferences.chooseLens(primary.id) },
@@ -282,7 +302,10 @@ internal fun CaptureScreen(
                         }
                     }
                 }
-                lenses != null && available.isEmpty() -> Text("Камера недоступна", color = Color.White)
+                lenses != null && available.isEmpty() -> {
+                    Text("Камера недоступна", color = Color.White)
+                    SkyTonalButton(onClick = { refresh++ }) { Text("Повторить") }
+                }
             }
         }
 
@@ -386,7 +409,7 @@ internal fun CaptureScreen(
             val lens = selection ?: return@LaunchedEffect
             try {
                 sheet.hide()
-                model.preferences.chooseLens(lens.id)
+                if (lens.id == chosen.id && !ready) refresh++ else model.preferences.chooseLens(lens.id)
                 onLensSheet(false)
             } finally {
                 selection = null

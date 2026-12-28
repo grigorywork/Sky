@@ -36,12 +36,16 @@ internal class CameraPreview(
     private var worker: CameraSession? = null
     private var shotRequested = false
     private var retries = 0
-    private var showFirstFrame = true
+    private var framesSinceOpen = 0
+    private var sessionReady = false
     private var configuredRotation = -1
     var frameNumber = 0L
         private set
     private val reconnect = Runnable {
         if (running && isAvailable) surfaceTexture?.let(::start)
+    }
+    private val firstFrameTimeout = Runnable {
+        if (running && worker != null && framesSinceOpen == 0) onError("Нет изображения")
     }
 
     init {
@@ -96,34 +100,33 @@ internal class CameraPreview(
         // A 180° rotation need not resize the TextureView.
         if (configuredRotation != display?.rotation) configureTransform()
         frameNumber++
-        if (showFirstFrame && worker != null) {
-            showFirstFrame = false
+        if (worker == null) return
+        if (framesSinceOpen < 3) framesSinceOpen++
+        if (framesSinceOpen == 1) {
+            removeCallbacks(firstFrameTimeout)
             animate().alpha(1f).setDuration(170).setInterpolator(DecelerateInterpolator()).start()
+            if (sessionReady) onReady(true)
         }
+        // A provider can report onConfigured and disconnect before sending an image.
+        if (framesSinceOpen == 3 && retries > 0) retries = 0
     }
 
     private fun start(texture: SurfaceTexture) {
         if (worker != null) return
         animate().cancel()
         alpha = .18f
-        showFirstFrame = true
+        framesSinceOpen = 0
+        sessionReady = false
         configureTransform()
         val owner = WeakReference(this)
         lateinit var next: CameraSession
-        var streamReady = false
         fun currentView() = owner.get()?.takeIf { it.worker === next }
         next = CameraSession(
             context.applicationContext as Application, lens, texture,
             onReady = { ready ->
                 currentView()?.let { view ->
-                    if (ready) {
-                        if (!streamReady) {
-                            streamReady = true
-                            view.onTorch(false)
-                        }
-                        view.retries = 0
-                    }
-                    view.onReady(ready)
+                    view.sessionReady = ready
+                    view.onReady(ready && view.framesSinceOpen > 0)
                 }
             },
             onError = { currentView()?.onError?.invoke(it) },
@@ -137,6 +140,7 @@ internal class CameraPreview(
             onCaptureFailed = { currentView()?.failPendingShot() },
             onStopped = { shouldReconnect ->
                 currentView()?.let { view ->
+                    view.removeCallbacks(view.firstFrameTimeout)
                     view.worker = null
                     view.onTorch(false)
                     view.failPendingShot()
@@ -145,11 +149,13 @@ internal class CameraPreview(
             },
         )
         worker = next
+        postDelayed(firstFrameTimeout, 10_000)
         CameraQueue.request(next)
     }
 
     private fun stop() {
         removeCallbacks(reconnect)
+        removeCallbacks(firstFrameTimeout)
         retries = 0
         val old = worker
         worker = null

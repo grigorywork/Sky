@@ -269,6 +269,19 @@ internal class AutoCaptureGate {
     private var missing = 0
     private var stalled = 0
 
+    // Samples are immutable once published. Only the six small history fields need
+    // isolation while a background comparison can be cancelled by a manual shot.
+    fun snapshot() = AutoCaptureGate().also { it.accept(this) }
+
+    fun accept(next: AutoCaptureGate) {
+        last = next.last
+        captured = next.captured
+        stableReference = next.stableReference
+        stable = next.stable
+        missing = next.missing
+        stalled = next.stalled
+    }
+
     // A slow copy or analysis can take longer than the sampling period on legacy devices.
     // Count actual gaps in preview delivery, not time spent processing fresh frames.
     fun missedFrame() {

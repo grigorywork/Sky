@@ -17,6 +17,12 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.roundToInt
 
+internal const val AUTO_SAMPLE_PERIOD_MS = 340L
+
+// Keep a gap even if copying the frame took longer than the target interval.
+internal fun nextSampleDelay(processingMs: Long): Long =
+    (AUTO_SAMPLE_PERIOD_MS - processingMs).coerceIn(90L, AUTO_SAMPLE_PERIOD_MS)
+
 internal data class AnalysisTarget(
     val surface: Surface,
     val width: Int,
@@ -35,13 +41,15 @@ internal class CameraAnalysis {
     private var aligned: Bitmap? = null
     private var copyFailures = 0
 
-    suspend fun sample(camera: CameraPreview): CaptureSample? {
+    suspend fun evaluate(camera: CameraPreview, next: AutoCaptureGate): Boolean? {
         val target = camera.analysisTarget(transform) ?: return null
         val scale = 224f / maxOf(target.width, target.height)
         val width = (target.width * scale).roundToInt().coerceAtLeast(1)
         val height = (target.height * scale).roundToInt().coerceAtLeast(1)
         if (copyFailures < 3) {
-            val result = withContext(Dispatchers.Default) { readPixels(target, width, height) }
+            val result = withContext(Dispatchers.Default) {
+                readPixels(target, width, height)?.let(next::ready)
+            }
             if (result != null) {
                 copyFailures = 0
                 return result
@@ -53,7 +61,7 @@ internal class CameraAnalysis {
         // Some camera surfaces do not support PixelCopy. Keep those devices usable.
         val buffer = bitmap(raw, width, height).also { raw = it }
         val frame = runCatching { camera.getBitmap(buffer) }.getOrNull() ?: return null
-        return withContext(Dispatchers.Default) { analyze(frame) }
+        return withContext(Dispatchers.Default) { next.ready(analyze(frame)) }
     }
 
     private suspend fun readPixels(target: AnalysisTarget, width: Int, height: Int): CaptureSample? {

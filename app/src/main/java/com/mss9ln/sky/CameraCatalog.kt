@@ -33,6 +33,9 @@ import kotlin.math.abs
 
 // Include 4208 × 3120 stills without raising the editor's full-frame decoding budget.
 private const val MAX_CAPTURE_JPEG_PIXELS = 13_200_000L
+// Some cameras offer only a 20 MP regular stream. Never fall back to unbinned 48–200 MP frames.
+private const val MAX_ONLY_REGULAR_JPEG_PIXELS = 24_000_000L
+private const val MAX_COMPACT_STILL_PIXELS = 4_500_000L
 private const val ULTRAWIDE_RATIO = 0.85f
 private const val TELEPHOTO_RATIO = 1.25f
 
@@ -41,12 +44,39 @@ internal fun looksLikeMacro(ratio: Float?, focusDiopters: Float?, primaryDiopter
     return (focusDiopters ?: 0f) >= maxOf(10f, (primaryDiopters ?: 0f) * 1.4f)
 }
 
-internal fun <T> preferredCaptureSizes(sizes: List<T>, pixels: (T) -> Long): List<T> {
-    fun largestAtMost(limit: Long) = sizes.filter { pixels(it) <= limit }.maxByOrNull(pixels)
-    // Keep the previous camera output as a fallback if the larger stream cannot be configured.
-    val compatible = largestAtMost(12_500_000L) ?: sizes.minByOrNull(pixels)
-    val preferred = largestAtMost(MAX_CAPTURE_JPEG_PIXELS) ?: compatible
-    return listOfNotNull(preferred, compatible).distinct()
+internal fun <T> preferredCaptureSizes(
+    sizes: List<T>,
+    pixels: (T) -> Long,
+    highResolution: List<T> = emptyList(),
+): List<T> {
+    val regular = sizes.filter { pixels(it) in 1..MAX_ONLY_REGULAR_JPEG_PIXELS }
+    fun largestAtMost(limit: Long) = regular.filter { pixels(it) <= limit }.maxByOrNull(pixels)
+    val preferred = largestAtMost(MAX_CAPTURE_JPEG_PIXELS)
+    // Slow high-resolution streams are optional. Always keep the normal output for this camera.
+    val high = highResolution.filter { pixels(it) in 1..MAX_CAPTURE_JPEG_PIXELS }
+        .maxByOrNull(pixels)?.takeIf { preferred == null || pixels(it) > pixels(preferred) }
+    val normal = preferred ?: regular.minByOrNull(pixels) ?: return listOfNotNull(high)
+    // Try one output per tier, never every size reported by the HAL.
+    val compatible = largestAtMost(minOf(12_500_000L, pixels(normal) - 1))
+    val medium = largestAtMost(minOf(8_500_000L, pixels(compatible ?: normal) - 1))
+    val compact = largestAtMost(minOf(MAX_COMPACT_STILL_PIXELS, pixels(medium ?: compatible ?: normal) - 1))
+    return listOfNotNull(high, normal, compatible, medium, compact)
+}
+
+internal fun <T> preferredYuvSize(
+    sizes: List<T>, aspect: Float?, width: (T) -> Int, height: (T) -> Int,
+): T? {
+    fun pixels(size: T) = width(size).toLong() * height(size)
+    val valid = sizes.filter {
+        width(it) > 0 && height(it) > 0 && width(it) % 2 == 0 && height(it) % 2 == 0 &&
+            pixels(it) <= MAX_COMPACT_STILL_PIXELS
+    }
+    val largest = valid.maxByOrNull(::pixels) ?: return null
+    if (aspect == null) return largest
+    // Avoid dropping to VGA just because its aspect matches the preview exactly.
+    return valid.filter {
+        pixels(it) * 4 >= pixels(largest) * 3 && abs(width(it).toFloat() / height(it) - aspect) <= .03f
+    }.maxByOrNull(::pixels) ?: largest
 }
 
 // Prefer the smallest matching stream that covers the viewport. Keep the highest
@@ -90,18 +120,17 @@ internal fun List<Lens>.preferredLens(id: String?): Lens? =
         ?: firstOrNull()
 
 @Composable
-internal fun availableCameraLenses(allowed: Boolean): State<List<Lens>?> {
+internal fun availableCameraLenses(allowed: Boolean, refresh: Int): State<List<Lens>?> {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val display = context.resources.displayMetrics
     val screenEdge = maxOf(display.widthPixels, display.heightPixels, 640)
-    return produceState(null, context, allowed, lifecycle, screenEdge) {
+    return produceState(null, context, allowed, lifecycle, screenEdge, refresh) {
         if (!allowed) {
             value = null
             return@produceState
         }
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (!value.isNullOrEmpty()) return@repeatOnLifecycle
             val manager = context.getSystemService(CameraManager::class.java)
             manager.availabilityChanges().first {
                 val lenses = withContext(Dispatchers.IO) {
@@ -188,19 +217,19 @@ internal object CameraCatalog {
         if (CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in capabilities) return null
         val formats = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
         val photos = formats.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
-        val jpegSizes = preferredCaptureSizes(photos) { it.pixels }
-        val jpeg = jpegSizes.firstOrNull()
-        val fallbackOrder = compareBy<Size> { jpeg != null && abs(it.aspect - jpeg.aspect) > .03f }
-            .thenByDescending { it.pixels }
-        val smallerJpeg = jpeg?.let { primary ->
-            photos.filter { it.pixels < primary.pixels && it.pixels <= 4_500_000 }.minWithOrNull(fallbackOrder)
+        val highResolution = try {
+            formats.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        } catch (_: RuntimeException) {
+            // A broken optional size table must not hide a working regular camera.
+            emptyList()
         }
-        val yuv = if (physical != null) formats.getOutputSizes(ImageFormat.YUV_420_888).orEmpty()
-            .filter { it.width % 2 == 0 && it.height % 2 == 0 && it.pixels <= 4_500_000 }
-            .minWithOrNull(fallbackOrder) else null
+        val jpegSizes = preferredCaptureSizes(photos, { it.pixels }, highResolution)
+        val yuv = if (physical != null) preferredYuvSize(
+            formats.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty(),
+            jpegSizes.firstOrNull()?.aspect, Size::getWidth, Size::getHeight,
+        ) else null
         val stillOutputs = buildList {
             jpegSizes.forEach { add(StillOutput(ImageFormat.JPEG, it)) }
-            smallerJpeg?.takeUnless { it in jpegSizes }?.let { add(StillOutput(ImageFormat.JPEG, it)) }
             yuv?.let { add(StillOutput(ImageFormat.YUV_420_888, it)) }
         }
         val photo = stillOutputs.firstOrNull()?.size ?: return null
@@ -228,5 +257,5 @@ internal object CameraCatalog {
     }
 
     private val Size.aspect get() = width.toFloat() / height
-    private val Size.pixels get() = width.toLong() * height
+    private val Size.pixels get() = if (width > 0 && height > 0) width.toLong() * height else 0L
 }
