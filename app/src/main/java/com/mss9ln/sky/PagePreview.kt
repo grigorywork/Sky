@@ -65,13 +65,13 @@ internal fun pageBitmap(
     role: PreviewRole = PreviewRole.MAIN,
     rasters: EditorRasterCache? = null,
 ): State<Result<Bitmap>?> {
-    val cache = LocalContext.current.cacheDir
+    val host = LocalContext.current
     val rasterPage = remember(page) {
         page.copy(id = "", filter = PageFilter.ORIGINAL, tones = ToneAdjustments.Neutral, paperSize = null)
     }
     return key(file, rasterPage) {
         val cached = remember(edge, rasters) { rasters?.get(file, rasterPage, edge) }
-        produceState<Result<Bitmap>?>(cached?.let { Result.success(it) }, edge, cache, role, rasters) {
+        produceState<Result<Bitmap>?>(cached?.let { Result.success(it) }, edge, host, role, rasters) {
             if (cached != null) {
                 value = Result.success(cached)
                 return@produceState
@@ -79,6 +79,8 @@ internal fun pageBitmap(
             val render = try {
                 Result.success(role.decodeBitmap {
                     val context = currentCoroutineContext()
+                    // Resolving cacheDir can touch disk. Only PDF rendering uses it.
+                    val cache = if (rasterPage.pdfIndex != null) host.cacheDir else null
                     PageImages.render(
                         file, rasterPage, edge, pdfCache = cache, detailedPreview = true, checkpoint = context::ensureActive,
                     ).also(Bitmap::prepareToDraw)
@@ -125,13 +127,11 @@ internal fun previewFrame(
     role: PreviewRole = PreviewRole.MAIN,
     rasters: EditorRasterCache? = null,
 ): Result<PreviewFrame>? {
-    val result by pageBitmap(
-        file, if (page.marks.isEmpty()) page else page.copy(marks = emptyList()), edge, role, rasters,
-    )
-    val bitmap = result?.getOrNull()
-    val mono by key(bitmap, page.filter) {
-        produceState<Bitmap?>(null) {
-            if (bitmap == null || page.filter != PageFilter.MONO) return@produceState
+    val rasterPage = remember(page) { if (page.marks.isEmpty()) page else page.copy(marks = emptyList()) }
+    val result by pageBitmap(file, rasterPage, edge, role, rasters)
+    val bitmap = result?.getOrNull() ?: return result?.exceptionOrNull()?.let { Result.failure(it) }
+    val mono = if (page.filter == PageFilter.MONO) key(bitmap) {
+        produceState<Bitmap?>(null, role) {
             value = try {
                 role.decodeBitmap {
                     val context = currentCoroutineContext()
@@ -143,9 +143,8 @@ internal fun previewFrame(
             } catch (_: Exception) {
                 null
             }
-        }
-    }
-    if (bitmap == null) return result?.exceptionOrNull()?.let { Result.failure(it) }
+        }.value
+    } else null
     val filter = if (mono != null) PageFilter.ORIGINAL else page.filter
     val baseColor = remember(bitmap, filter) { PageImages.filterBaseMatrix(bitmap, filter) }
     val color = remember(baseColor, page.tones, original) {
@@ -177,8 +176,9 @@ internal fun DrawPreviewFrame(frame: PreviewFrame, modifier: Modifier) {
             }
         }
     }
+    val image = remember(frame.image) { frame.image.asImageBitmap() }
     Image(
-        frame.image.asImageBitmap(), contentDescription = null, modifier = contentModifier,
+        image, contentDescription = null, modifier = contentModifier,
         contentScale = ContentScale.Fit, colorFilter = frame.color,
     )
 }

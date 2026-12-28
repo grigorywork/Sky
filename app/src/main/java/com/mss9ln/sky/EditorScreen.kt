@@ -76,9 +76,11 @@ internal fun EditorScreen(
     var shareName by rememberSaveable { mutableStateOf<String?>(null) }
     var draftsOpen by rememberSaveable { mutableStateOf(false) }
     var navigatorOpen by remember { mutableStateOf(false) }
-    val page = model.current
+    val pages = model.pages
+    val selection = model.selection
+    val selectedIndex = remember(pages, selection) { pages.indexOfFirst { it.id == selection } }
+    val page = pages.getOrNull(selectedIndex)
     val enabled = model.readyForImport
-    val selectedIndex = model.pages.indexOfFirst { it.id == model.selection }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val density = LocalDensity.current
@@ -90,7 +92,7 @@ internal fun EditorScreen(
         val compact = condensed || maxHeight < 560.dp
         // Reserve room for the tool toggle, page strip and fixed top and bottom bars.
         val compactPreviewHeight = (maxHeight - 176.dp - EditorPageStripHeight).coerceAtLeast(112.dp)
-        val multiplePages = model.pages.size > 1
+        val multiplePages = pages.size > 1
         val actionSpacing = when {
             maxWidth < 288.dp -> 0.dp
             multiplePages && maxWidth < 334.dp -> 3.dp
@@ -113,9 +115,9 @@ internal fun EditorScreen(
             ) {
                 SkyAction(Icons.AutoMirrored.Filled.ArrowBack, "К съёмке") { model.show(SkyScreen.CAMERA) }
                 SkyAction(painterResource(R.drawable.ic_drafts), "Черновики", model.canSwitchDraft) { draftsOpen = true }
-                if (model.pages.size > 1) {
+                if (multiplePages) {
                     Text(
-                        "${selectedIndex + 1} / ${model.pages.size}", Modifier.weight(1f),
+                        "${selectedIndex + 1} / ${pages.size}", Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -166,10 +168,15 @@ internal fun EditorScreen(
                                 (if (compact) Modifier.height(compactPreviewHeight) else Modifier.weight(1f)).fillMaxWidth(),
                             )
                         }
-                        if (page.pdfIndex != null && !page.preservesPdf) {
+                        AnimatedVisibility(
+                            visible = page.pdfIndex != null && !page.preservesPdf,
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            enter = skyOpenPanel(),
+                            exit = skyClosePanel(),
+                        ) {
                             Text(
                                 "PDF → изображение",
-                                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp).clip(RoundedCornerShape(10.dp))
+                                Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.surface).padding(5.dp),
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -243,7 +250,7 @@ internal fun EditorScreen(
                                 DropdownMenuItem(
                                     text = { Text("Переместить вправо") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) },
-                                    enabled = selectedIndex in 0 until model.pages.lastIndex,
+                                    enabled = selectedIndex in 0 until pages.lastIndex,
                                     onClick = {
                                         menu = false
                                         model.move(page.id, 1)
@@ -291,8 +298,8 @@ internal fun EditorScreen(
 
     if (navigatorOpen) {
         PageNavigator(
-            pages = model.pages,
-            active = model.pages.indexOfFirst { it.id == model.selection },
+            pages = pages,
+            active = selectedIndex,
             onDismiss = { navigatorOpen = false },
             onGo = { id ->
                 navigatorOpen = false
@@ -302,7 +309,7 @@ internal fun EditorScreen(
     }
 
     if (imagesOpen) {
-        ImageExportDialog(multiplePages = model.pages.size > 1, onDismiss = { imagesOpen = false }) { format, all ->
+        ImageExportDialog(multiplePages = pages.size > 1, onDismiss = { imagesOpen = false }) { format, all ->
             imagesOpen = false
             onImages(format, all)
         }

@@ -21,7 +21,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -37,7 +36,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -82,13 +80,13 @@ internal fun EditorPagePreview(file: File, page: Page, editorEdge: Int, modifier
         zoom = (zoom * zoomChange).coerceIn(1f, 4f)
         offset = limitPan(offset + panChange, zoom, viewport, imageSize)
     }
-    LaunchedEffect(page.id) {
-        snapshotFlow { viewport to imageSize }.collect { (size, image) ->
-            if (offset != Offset.Zero) offset = limitPan(offset, zoom, size, image)
-        }
-    }
     Box(
-        modifier.clipToBounds().onSizeChanged { viewport = it }
+        modifier.clipToBounds()
+            .onSizeChanged { size ->
+                viewport = size
+                // The tools panel resizes this viewport on every animation frame.
+                if (offset != Offset.Zero) offset = limitPan(offset, zoom, size, imageSize)
+            }
             .semantics {
                 contentDescription = "Предпросмотр страницы"
                 stateDescription = "${(zoom * 100).roundToInt()}%"
@@ -129,7 +127,12 @@ internal fun EditorPagePreview(file: File, page: Page, editorEdge: Int, modifier
         EditorPreviewMotion(
             previewFrame(file, page, renderEdge, original = comparing, beforeCleanup = beforeCleanup, rasters = rasters),
             imageTransform,
-            onImageSize = { imageSize = it },
+            onImageSize = { size ->
+                if (size != imageSize) {
+                    imageSize = size
+                    if (offset != Offset.Zero) offset = limitPan(offset, zoom, viewport, size)
+                }
+            },
         )
         if (comparing && imageSize != IntSize.Zero) {
             Text(

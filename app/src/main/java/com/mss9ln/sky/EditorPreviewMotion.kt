@@ -15,17 +15,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.filterNotNull
+import kotlin.math.roundToInt
 
-private data class DisplayedPage(val frame: PreviewFrame, val transform: Modifier)
+private data class DisplayedPage(val frame: PreviewFrame, val transform: Modifier) {
+    val id get() = frame.pageId
+}
+
+private const val START_COVER = 254f / 255f
+
+internal fun pageBlendDuration(cover: Float, returning: Boolean): Int {
+    val remaining = if (returning) 1f - cover else cover / START_COVER
+    return (PAGE_MOTION_MS * remaining).roundToInt().coerceIn(1, PAGE_MOTION_MS)
+}
 
 @Composable
 internal fun EditorPreviewMotion(
@@ -35,28 +44,12 @@ internal fun EditorPreviewMotion(
 ) {
     val frame = result?.getOrNull()
     val ready = remember(frame, imageTransform) { frame?.let { DisplayedPage(it, imageTransform) } }
-    var shown by remember { mutableStateOf<DisplayedPage?>(null) }
-    var outgoing by remember { mutableStateOf<DisplayedPage?>(null) }
-    val reveal = remember { Animatable(1f) }
-
-    val latest by rememberUpdatedState(ready)
-    LaunchedEffect(Unit) {
-        // Finish a blend even if the next decode is pending. Skip superseded requests,
-        // never queue images or keep a third displayed frame.
-        snapshotFlow { latest?.frame?.pageId }.filterNotNull().conflate().collect { id ->
-            val target = latest?.takeIf { it.frame.pageId == id } ?: return@collect
-            if (shown?.frame?.pageId == id) return@collect
-            reveal.snapTo(0f)
-            outgoing = shown
-            shown = target
-            reveal.animateTo(1f, skyTween(PAGE_MOTION_MS))
-            outgoing = null
-        }
-    }
-
+    var settled by remember { mutableStateOf<DisplayedPage?>(null) }
+    var blending by remember { mutableStateOf<DisplayedPage?>(null) }
+    // Keep an already visible blend intact. Requests made during it are never queued.
+    val active = blending?.takeIf { it.id != ready?.id } ?: ready ?: settled
     if (ready != null) {
         SideEffect {
-            if (shown?.frame?.pageId == ready.frame.pageId) shown = ready
             onImageSize(IntSize(ready.frame.image.width, ready.frame.image.height))
         }
     }
@@ -78,16 +71,42 @@ internal fun EditorPreviewMotion(
     )
 
     Box(
-        Modifier.fillMaxSize().graphicsLayer { alpha = dim.value },
+        Modifier.fillMaxSize().graphicsLayer { alpha = dim.value }.background(backdrop),
         contentAlignment = Alignment.Center,
     ) {
-        outgoing?.let { old ->
-            DrawPreviewFrame(old.frame, Modifier.fillMaxSize().then(old.transform))
-        }
-        shown?.let { active ->
-            // Composite the background and page as a unit, including narrow or rotated pages.
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(backdrop)) {
-                DrawPreviewFrame(active.frame, Modifier.fillMaxSize().then(active.transform))
+        if (active != null) {
+            val previous = settled
+            val switching = previous?.id != active.id
+            val drawn = remember(active.id) { CompletableDeferred<Unit>() }
+            val image = Modifier.fillMaxSize().then(active.transform)
+            val target = if (!switching) image else image.drawWithContent {
+                drawContent()
+                if (!drawn.isCompleted) drawn.complete(Unit)
+            }
+            DrawPreviewFrame(active.frame, target)
+            if (switching) {
+                // Render the incoming bitmap at full opacity under the old page. Leave one
+                // alpha step uncovered so the renderer cannot discard it as fully occluded.
+                val cover = remember(active.id) { Animatable(START_COVER) }
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = cover.value }.background(backdrop)) {
+                    if (previous != null) DrawPreviewFrame(previous.frame, Modifier.fillMaxSize().then(previous.transform))
+                }
+                val current by rememberUpdatedState(active)
+                SideEffect { if (blending != null) blending = active }
+                val returning = previous != null && ready?.id == previous.id
+                LaunchedEffect(active.id, returning) {
+                    // Decoding and composing a new page can take longer than the entire tween.
+                    drawn.await()
+                    blending = current
+                    // A quick tap back to the previous sheet retraces the current mix,
+                    // instead of completing two full-length transitions in succession.
+                    val duration = pageBlendDuration(cover.value, returning)
+                    cover.animateTo(if (returning) 1f else 0f, skyTween(duration))
+                    settled = if (returning) previous else current
+                    blending = null
+                }
+            } else {
+                SideEffect { settled = active }
             }
         }
     }

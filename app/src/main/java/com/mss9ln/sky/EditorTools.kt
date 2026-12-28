@@ -73,7 +73,10 @@ internal fun EditorTools(
         // Keep the selected tools visible until the panel finishes closing.
         if (visibility.isIdle && !visibility.currentState) chosen = emptyList()
     }
-    val group = if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(model.pages.mapTo(mutableSetOf(), Page::id))
+    val pages = model.pages
+    val group = remember(chosen, pages) {
+        if (chosen.isEmpty()) emptySet() else chosen.toSet().intersect(pages.mapTo(mutableSetOf(), Page::id))
+    }
     val editingGroup = group.size > 1
     BackHandler(expanded && !picker && !confirmRemove) {
         if (editingGroup) chosen = emptyList() else model.toggleEditingTools()
@@ -106,8 +109,10 @@ internal fun EditorTools(
                         current = page.filter,
                         enabled = enabled,
                         columns = filterColumns,
-                        canApplyToAll = model.pages.any { it.filter != page.filter || it.tones != page.tones },
-                        onApplyToAll = if (model.pages.size > 1) model::applyAppearanceToAll else null,
+                        canApplyToAll = remember(pages, page.filter, page.tones) {
+                            pages.any { it.filter != page.filter || it.tones != page.tones }
+                        },
+                        onApplyToAll = if (pages.size > 1) model::applyAppearanceToAll else null,
                         onFilter = model::filter,
                     )
                 }
@@ -130,7 +135,7 @@ internal fun EditorTools(
                     ) {
                         if (editingGroup) confirmRemove = true else model.removePages(setOf(page.id))
                     }
-                    if (model.pages.size > 1) {
+                    if (pages.size > 1) {
                         if (editingGroup) {
                             SkyAction(Icons.Filled.Close, "Снять выбор", enabled) { chosen = emptyList() }
                         } else {
@@ -183,8 +188,8 @@ internal fun EditorTools(
         }
     }
 
-    if (picker && model.pages.size > 1) {
-        PageSelectionDialog(model.pages, page.id, onDismiss = { picker = false }) { selected ->
+    if (picker && pages.size > 1) {
+        PageSelectionDialog(pages, page.id, onDismiss = { picker = false }) { selected ->
             chosen = selected
             picker = false
         }
