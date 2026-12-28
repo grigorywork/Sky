@@ -47,17 +47,16 @@ internal fun Modifier.skyClickable(
     onClick: () -> Unit,
 ): Modifier {
     val interactions = remember { MutableInteractionSource() }
-    return skyPress(interactions, enabled, pressedScale)
+    return skyPress(interactions, pressedScale)
         .clickable(interactions, LocalIndication.current, enabled, role = role, onClick = onClick)
 }
 
 @Composable
 internal fun Modifier.skyPress(
     interactions: InteractionSource,
-    enabled: Boolean,
     pressedScale: Float = .96f,
 ): Modifier {
-    if (!enabled) return this
+    // Keep consuming Release/Cancel when an action temporarily disables its button.
     val size = remember(interactions) { Animatable(1f) }
     LaunchedEffect(interactions, pressedScale) {
         interactions.interactions.filter {
@@ -76,6 +75,7 @@ internal fun Modifier.skyPress(
     }
     // Scale the artwork without shrinking the touch target or changing the layout.
     return drawWithContent {
-        scale(size.value) { this@drawWithContent.drawContent() }
+        val factor = size.value
+        if (factor == 1f) drawContent() else scale(factor) { this@drawWithContent.drawContent() }
     }
 }

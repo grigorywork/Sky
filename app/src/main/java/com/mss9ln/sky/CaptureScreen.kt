@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -199,7 +201,7 @@ internal fun CaptureScreen(
                 )
             }
         }
-        if (allowed && ready) CaptureGuides(model.preferences.guides, book)
+        if (allowed) CaptureGuides(ready && model.preferences.guides, ready && book)
 
         if (review != null) CaptureReviewOverlay(review, model::finishCaptureReview)
 
@@ -226,7 +228,7 @@ internal fun CaptureScreen(
                         checked = torch,
                         onCheckedChange = { preview?.setTorch(it) },
                         enabled = cameraReady,
-                        modifier = Modifier.size(48.dp).skyPress(touch, cameraReady, pressedScale = .93f)
+                        modifier = Modifier.size(48.dp).skyPress(touch, pressedScale = .93f)
                             .semantics { contentDescription = "Подсветка" },
                         interactionSource = touch,
                     ) {
@@ -317,7 +319,7 @@ internal fun CaptureScreen(
                         Box {
                             SkyTonalButton(
                                 onClick = { modeMenu = true }, enabled = cameraReady,
-                                modifier = Modifier.heightIn(min = 48.dp).semantics {
+                                modifier = Modifier.heightIn(min = 48.dp).animateContentSize(skyTween(150)).semantics {
                                     contentDescription = "Режим съёмки"
                                     if (book) stateDescription = mode.title
                                 },
@@ -462,7 +464,7 @@ private fun Shutter(enabled: Boolean, size: Dp, onClick: () -> Unit) {
             .semantics { contentDescription = "Снять страницу" },
     ) {
         Box(
-            Modifier.fillMaxSize().skyPress(touch, enabled, pressedScale = .91f)
+            Modifier.fillMaxSize().skyPress(touch, pressedScale = .91f)
                 .clip(CircleShape).drawBehind { drawRect(fill.value) },
         )
     }
@@ -470,24 +472,34 @@ private fun Shutter(enabled: Boolean, size: Dp, onClick: () -> Unit) {
 
 @Composable
 private fun CaptureGuides(corners: Boolean, book: Boolean) {
+    val frameAlpha = animateFloatAsState(if (corners) 1f else 0f, skyTween(170), label = "Frame guides")
+    val spine = animateFloatAsState(if (book) 1f else 0f, skyTween(185), label = "Book guide")
+    val density = LocalDensity.current
+    val dashes = remember(density) {
+        with(density) { PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())) }
+    }
     Canvas(Modifier.fillMaxSize()) {
         val x = size.width * 0.12f
         val y = size.height * 0.24f
         val stroke = 2.dp.toPx()
         val corner = 24.dp.toPx()
-        if (corners) {
-            for (signX in listOf(1, -1)) {
-                for (signY in listOf(1, -1)) {
-                    val start = Offset(if (signX > 0) x else size.width - x, if (signY > 0) y else size.height - y)
-                    drawLine(Color(0xC0CFE9FF), start, start + Offset(signX * corner, 0f), stroke)
-                    drawLine(Color(0xC0CFE9FF), start, start + Offset(0f, signY * corner), stroke)
-                }
+        val alpha = frameAlpha.value
+        if (alpha > 0f) {
+            repeat(4) { index ->
+                val left = index % 2 == 0
+                val top = index < 2
+                val start = Offset(if (left) x else size.width - x, if (top) y else size.height - y)
+                val color = Color(0xC0CFE9FF)
+                drawLine(color, start, start + Offset(if (left) corner else -corner, 0f), stroke, alpha = alpha)
+                drawLine(color, start, start + Offset(0f, if (top) corner else -corner), stroke, alpha = alpha)
             }
         }
-        if (book) {
+        val progress = spine.value
+        if (progress > 0f) {
+            val extent = Offset(0f, (center.y - y) * progress)
             drawLine(
-                Color(0xE0CFE9FF), Offset(size.width / 2f, y), Offset(size.width / 2f, size.height - y),
-                strokeWidth = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())),
+                Color(0xE0CFE9FF), center - extent, center + extent,
+                strokeWidth = stroke, pathEffect = dashes, alpha = progress,
             )
         }
     }

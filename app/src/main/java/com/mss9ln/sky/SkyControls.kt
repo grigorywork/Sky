@@ -57,7 +57,7 @@ internal fun SkyAction(
     }
     FilledTonalIconButton(
         onClick = onClick, enabled = enabled, colors = colors,
-        modifier = Modifier.skyPress(interactions, enabled, pressedScale = .93f),
+        modifier = Modifier.skyPress(interactions, pressedScale = .93f),
         interactionSource = interactions,
     ) {
         Icon(icon, label, Modifier.size(24.dp))
@@ -74,7 +74,7 @@ internal fun SkyButton(
 ) {
     val interactions = remember { MutableInteractionSource() }
     Button(
-        onClick, modifier.skyPress(interactions, enabled), enabled,
+        onClick, modifier.skyPress(interactions), enabled,
         contentPadding = contentPadding, interactionSource = interactions, content = content,
     )
 }
@@ -89,7 +89,7 @@ internal fun SkyTonalButton(
 ) {
     val interactions = remember { MutableInteractionSource() }
     FilledTonalButton(
-        onClick, modifier.skyPress(interactions, enabled), enabled,
+        onClick, modifier.skyPress(interactions), enabled,
         contentPadding = contentPadding, interactionSource = interactions, content = content,
     )
 }
@@ -102,7 +102,7 @@ internal fun SkyTextButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
-    TextButton(onClick, modifier.skyPress(interactions, enabled), enabled, interactionSource = interactions, content = content)
+    TextButton(onClick, modifier.skyPress(interactions), enabled, interactionSource = interactions, content = content)
 }
 
 @Composable
