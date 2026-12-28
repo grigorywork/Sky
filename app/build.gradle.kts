@@ -18,8 +18,8 @@ android {
         applicationId = "com.mss9ln.sky"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.4.9"
+        versionCode = 15
+        versionName = "0.5.0"
     }
 
     signingConfigs {

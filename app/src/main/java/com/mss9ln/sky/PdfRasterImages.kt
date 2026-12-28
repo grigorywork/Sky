@@ -6,6 +6,8 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceGray
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import java.io.OutputStream
+import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 
 internal fun losslessPageImage(
@@ -26,7 +28,7 @@ internal fun losslessPageImage(
     val stream = raster.cosObject
     stream.setItem(COSName.FILTER, COSName.FLATE_DECODE)
     // Keep only one decoded row while writing compressed data into the PDF's scratch stream.
-    DeflaterOutputStream(stream.createRawOutputStream().buffered()).use { encoded ->
+    stream.createRawOutputStream().writeDeflated(grayscale) { encoded ->
         for (y in 0 until image.height) {
             checkpoint()
             image.getPixels(pixels, 0, width, 0, y, width, 1)
@@ -44,4 +46,15 @@ internal fun losslessPageImage(
         }
     }
     return raster
+}
+
+private inline fun OutputStream.writeDeflated(grayscale: Boolean, block: (OutputStream) -> Unit) {
+    if (grayscale) return DeflaterOutputStream(buffered()).use(block)
+    // Level 3 reduces CPU time on noisy RGB scans. Neither path quantizes the pixels.
+    val compressor = Deflater(3)
+    try {
+        DeflaterOutputStream(this, compressor, 32 * 1024).use(block)
+    } finally {
+        compressor.end()
+    }
 }
