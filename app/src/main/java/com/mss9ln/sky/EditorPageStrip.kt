@@ -53,6 +53,8 @@ private val ThumbnailSpacing = 5.dp
 @Composable
 internal fun EditorPageStrip(model: SkyViewModel, enabled: Boolean, index: Int) {
     val strip = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
+    // Owned by this draft only, including when a thumbnail scrolls out of composition.
+    val thumbnails = remember { EditorRasterCache(2 * 1024 * 1024) }
     val thumbnailEdge = with(LocalDensity.current) { (EditorPageStripHeight - 6.dp).toPx() * 1.2f }
         .roundToInt().coerceIn(160, 400)
     LaunchedEffect(index) {
@@ -143,7 +145,7 @@ internal fun EditorPageStrip(model: SkyViewModel, enabled: Boolean, index: Int) 
             ) {
                 PreviewImage(
                     model.source(page), page, thumbnailEdge,
-                    Modifier.fillMaxSize().padding(3.dp), role = PreviewRole.THUMBNAIL,
+                    Modifier.fillMaxSize().padding(3.dp), role = PreviewRole.THUMBNAIL, rasters = thumbnails,
                 )
                 Text(
                     (position + 1).toString(),

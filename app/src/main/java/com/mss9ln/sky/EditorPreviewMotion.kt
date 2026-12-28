@@ -68,12 +68,12 @@ internal fun EditorPreviewMotion(
     LaunchedEffect(loading) {
         showLoading = false
         if (loading) {
-            delay(140)
+            delay(240)
             showLoading = true
         }
     }
     val dim = animateFloatAsState(
-        if (loading && showLoading || failed) .56f else 1f,
+        if (failed) .56f else 1f,
         skyTween(110), label = "Pending page",
     )
 

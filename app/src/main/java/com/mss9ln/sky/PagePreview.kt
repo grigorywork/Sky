@@ -34,8 +34,8 @@ internal enum class PreviewRole {
     val dispatcher = Dispatchers.IO.limitedParallelism(1)
 }
 
-internal class EditorRasterCache {
-    private val cache = object : LruCache<Triple<File, Page, Int>, Bitmap>(12 * 1024 * 1024) {
+internal class EditorRasterCache(limit: Int = 12 * 1024 * 1024) {
+    private val cache = object : LruCache<Triple<File, Page, Int>, Bitmap>(limit) {
         override fun sizeOf(key: Triple<File, Page, Int>, value: Bitmap): Int = value.allocationByteCount
     }
 
@@ -101,8 +101,9 @@ internal fun PreviewImage(
     edge: Int,
     modifier: Modifier,
     role: PreviewRole = PreviewRole.MAIN,
+    rasters: EditorRasterCache? = null,
 ) {
-    val frame = previewFrame(file, page, edge, role = role)?.getOrNull() ?: return
+    val frame = previewFrame(file, page, edge, role = role, rasters = rasters)?.getOrNull() ?: return
     DrawPreviewFrame(frame, modifier)
 }
 

@@ -49,6 +49,20 @@ internal fun <T> preferredCaptureSizes(sizes: List<T>, pixels: (T) -> Long): Lis
     return listOfNotNull(preferred, compatible).distinct()
 }
 
+// Prefer the smallest matching stream that covers the viewport. Keep the highest
+// available resolution if all matching streams are smaller than the screen.
+internal fun <T> preferredPreview(
+    sizes: List<T>, aspect: Float, screenEdge: Int, width: (T) -> Int, height: (T) -> Int,
+): T? {
+    fun pixels(size: T) = width(size).toLong() * height(size)
+    val candidates = sizes.filter { pixels(it) <= 1920 * 1080 }
+    return candidates.minWithOrNull(
+        compareBy<T> { abs(width(it).toFloat() / height(it) - aspect) }
+            .thenBy { maxOf(width(it), height(it)) < screenEdge }
+            .thenBy { if (maxOf(width(it), height(it)) >= screenEdge) pixels(it) else -pixels(it) },
+    ) ?: sizes.minByOrNull(::pixels)
+}
+
 internal data class StillOutput(val format: Int, val size: Size)
 
 internal data class Lens(
@@ -79,7 +93,9 @@ internal fun List<Lens>.preferredLens(id: String?): Lens? =
 internal fun availableCameraLenses(allowed: Boolean): State<List<Lens>?> {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState(null, context, allowed, lifecycle) {
+    val display = context.resources.displayMetrics
+    val screenEdge = maxOf(display.widthPixels, display.heightPixels, 640)
+    return produceState(null, context, allowed, lifecycle, screenEdge) {
         if (!allowed) {
             value = null
             return@produceState
@@ -89,7 +105,7 @@ internal fun availableCameraLenses(allowed: Boolean): State<List<Lens>?> {
             val manager = context.getSystemService(CameraManager::class.java)
             manager.availabilityChanges().first {
                 val lenses = withContext(Dispatchers.IO) {
-                    runCatching { CameraCatalog.read(manager) }.getOrDefault(emptyList())
+                    runCatching { CameraCatalog.read(manager, screenEdge) }.getOrDefault(emptyList())
                 }
                 value = lenses
                 lenses.isNotEmpty()
@@ -110,9 +126,9 @@ private fun CameraManager.availabilityChanges() = callbackFlow {
 }.conflate().flowOn(Dispatchers.IO)
 
 internal object CameraCatalog {
-    fun read(manager: CameraManager): List<Lens> {
+    fun read(manager: CameraManager, screenEdge: Int): List<Lens> {
         val topLevel = manager.cameraIdList.toList()
-        val logical = topLevel.mapNotNull { id -> read(manager, id, null) }
+        val logical = topLevel.mapNotNull { id -> read(manager, id, null, screenEdge) }
         val main = logical.firstOrNull() ?: return emptyList()
         val physical = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             logical.flatMap { parent ->
@@ -124,7 +140,7 @@ internal object CameraCatalog {
                     emptySet()
                 }
                 ids.sorted().filterNot(topLevel::contains).mapNotNull { physicalId ->
-                    read(manager, parent.cameraId, physicalId)
+                    read(manager, parent.cameraId, physicalId, screenEdge)
                 }
             }
         } else {
@@ -159,7 +175,7 @@ internal object CameraCatalog {
         }
     }
 
-    private fun read(manager: CameraManager, id: String, physical: String?): Lens? {
+    private fun read(manager: CameraManager, id: String, physical: String?, screenEdge: Int): Lens? {
         val characteristics = try {
             manager.getCameraCharacteristics(physical ?: id)
         } catch (_: IllegalArgumentException) {
@@ -189,9 +205,8 @@ internal object CameraCatalog {
         }
         val photo = stillOutputs.firstOrNull()?.size ?: return null
         val previews = formats.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
-        val preview = previews.filter { it.pixels <= 1920 * 1080 }
-            .minWithOrNull(compareBy<Size> { abs(it.aspect - photo.aspect) }.thenByDescending { it.pixels })
-            ?: previews.minByOrNull { it.pixels } ?: return null
+        val preview = preferredPreview(previews, photo.aspect, screenEdge, Size::getWidth, Size::getHeight)
+            ?: return null
         val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
         val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
             ?.firstOrNull { it.isFinite() && it > 0f }
