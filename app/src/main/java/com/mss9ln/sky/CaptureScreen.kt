@@ -175,7 +175,11 @@ internal fun CaptureScreen(
         if (review != null) CaptureReviewOverlay(review, model::finishCaptureReview)
 
         Row(
-            Modifier.fillMaxWidth().graphicsLayer { alpha = .70f + .30f * controlsProgress() }
+            Modifier.fillMaxWidth().graphicsLayer {
+                    val remaining = 1f - controlsProgress()
+                    alpha = 1f - .55f * remaining
+                    translationY = -10.dp.toPx() * remaining
+                }
                 .background(Brush.verticalGradient(listOf(Color(0xA0000000), Color.Transparent)))
                 .safeDrawingPadding().padding(horizontal = 12.dp, vertical = if (shortViewport) 0.dp else 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -243,7 +247,11 @@ internal fun CaptureScreen(
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .graphicsLayer { alpha = .70f + .30f * controlsProgress() }
+                .graphicsLayer {
+                    val remaining = 1f - controlsProgress()
+                    alpha = 1f - .55f * remaining
+                    translationY = 10.dp.toPx() * remaining
+                }
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8000000))))
                 .safeDrawingPadding().padding(horizontal = 16.dp, vertical = if (shortViewport) 4.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -331,19 +339,31 @@ internal fun CaptureScreen(
     }
 
     if (lensSheet && chosen != null && available.size > 1) {
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var selection by remember { mutableStateOf<Lens?>(null) }
+        LaunchedEffect(selection) {
+            val lens = selection ?: return@LaunchedEffect
+            try {
+                sheet.hide()
+                model.preferences.chooseLens(lens.id)
+                onLensSheet(false)
+            } finally {
+                selection = null
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { onLensSheet(false) },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = sheet,
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Камера", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
                 available.forEach { option ->
                     val selected = option.id == chosen.id
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).skyClickable(enabled = !shotPending, pressedScale = .98f) {
-                            model.preferences.chooseLens(option.id)
-                            onLensSheet(false)
-                        }.padding(horizontal = 24.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .skyClickable(enabled = !shotPending, pressedScale = .98f) {
+                                if (selection == null) selection = option
+                            }.padding(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

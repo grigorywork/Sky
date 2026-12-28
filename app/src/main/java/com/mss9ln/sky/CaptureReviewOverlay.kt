@@ -35,8 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val REVIEW_LENGTH_MS = 2_000L
-private const val REVIEW_ENTER_MS = 120
-private const val REVIEW_EXIT_MS = 150
+private const val REVIEW_ENTER_MS = 180
+private const val REVIEW_EXIT_MS = 175
 
 @Composable
 internal fun CaptureReviewOverlay(review: CaptureReview, onFinished: (String) -> Unit) {
@@ -74,7 +74,14 @@ internal fun CaptureReviewOverlay(review: CaptureReview, onFinished: (String) ->
         value = withContext(Dispatchers.Default) { PageImages.mayBeBlurred(bitmap) }
     }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }.background(Color.Black)) {
-        Image(image, "Снимок", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Image(
+            image, "Снимок",
+            Modifier.fillMaxSize().graphicsLayer {
+                scaleX = 1f - .025f * (1f - reveal.value)
+                scaleY = scaleX
+            },
+            contentScale = ContentScale.Fit,
+        )
         if (blurred) {
             Text(
                 "Возможен смаз",

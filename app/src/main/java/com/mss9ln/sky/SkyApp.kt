@@ -39,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -216,13 +215,12 @@ internal fun SkyApp(model: SkyViewModel) {
                 val entry = remember(destination) { Animatable(if (previous == destination) 1f else 0f) }
                 LaunchedEffect(entry) {
                     previous = destination
-                    entry.animateTo(1f, skyTween(SCREEN_MOTION_MS))
+                    if (entry.value < 1f) entry.animateTo(1f, skyTween(SCREEN_MOTION_MS))
                 }
                 val screenMotion = if (destination == SkyScreen.CAMERA) Modifier else Modifier.graphicsLayer {
                     val remaining = 1f - entry.value
-                    alpha = 1f - .16f * remaining
-                    translationX = 8.dp.toPx() * direction * layoutDirection * remaining
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    alpha = 1f - .48f * remaining
+                    translationX = 20.dp.toPx() * direction * layoutDirection * remaining
                 }
                 // Remove the previous screen immediately so camera and preview decoders have one owner.
                 key(destination) {

@@ -4,7 +4,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -14,17 +14,19 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 
-internal const val SCREEN_MOTION_MS = 190
+internal const val SCREEN_MOTION_MS = 220
 internal const val PAGE_MOTION_MS = 165
 internal const val PANEL_OPEN_MS = 195
 
@@ -55,13 +57,23 @@ internal fun Modifier.skyPress(
     enabled: Boolean,
     pressedScale: Float = .96f,
 ): Modifier {
-    val pressed by interactions.collectIsPressedAsState()
-    val down = enabled && pressed
-    val size = animateFloatAsState(
-        if (down) pressedScale else 1f,
-        skyTween(if (down) 65 else 115),
-        label = "Button press",
-    )
+    if (!enabled) return this
+    val size = remember(interactions) { Animatable(1f) }
+    LaunchedEffect(interactions, pressedScale) {
+        interactions.interactions.filter {
+            it is PressInteraction.Press || it is PressInteraction.Release || it is PressInteraction.Cancel
+        }.collectLatest { event ->
+            when (event) {
+                is PressInteraction.Press -> size.animateTo(pressedScale, skyTween(65))
+                is PressInteraction.Release -> {
+                    // A scrollable parent can deliver Press and Release within the same frame.
+                    if (size.value > (1f + pressedScale) / 2f) size.animateTo(pressedScale, skyTween(45))
+                    size.animateTo(1f, skyTween(125))
+                }
+                is PressInteraction.Cancel -> size.animateTo(1f, skyTween(85))
+            }
+        }
+    }
     // Scale the artwork without shrinking the touch target or changing the layout.
     return drawWithContent {
         scale(size.value) { this@drawWithContent.drawContent() }
