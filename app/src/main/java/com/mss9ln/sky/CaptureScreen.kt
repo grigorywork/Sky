@@ -87,6 +87,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
+// Camera2 reports ready=false both during a normal exposure and when opening has failed.
+internal fun canRecoverCamera(ready: Boolean, shotPending: Boolean, canSwitchDraft: Boolean) =
+    !ready && !shotPending && canSwitchDraft
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CaptureScreen(
@@ -134,6 +138,7 @@ internal fun CaptureScreen(
     val review = model.captureReview
     val cameraReady = ready && !shotPending && model.canSwitchDraft
     val gate = remember(chosen?.id, mode, model.preferences.autoShutter) { AutoCaptureGate() }
+    fun canRecover() = canRecoverCamera(ready, shotPending, model.canSwitchDraft)
     fun canCapture() = ready && !shotPending && model.canSwitchDraft && !lensSheet && !modeMenu &&
         model.screen == SkyScreen.CAMERA && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
@@ -141,6 +146,7 @@ internal fun CaptureScreen(
         if (canCapture()) {
             shotMode = mode
             shotPending = preview?.capture() == true
+            if (shotPending) error = null
         }
     }
 
@@ -206,7 +212,10 @@ internal fun CaptureScreen(
                             error = null
                         }
                     },
-                    onError = { error = it },
+                    onError = {
+                        error = it
+                        if (!ready) modeMenu = false
+                    },
                     onPhoto = { file ->
                         shotPending = false
                         model.captured(file, shotMode, onSaved = gate::noteCapture, onFailed = gate::retry)
@@ -263,49 +272,19 @@ internal fun CaptureScreen(
             }
         }
 
-        Column(
-            Modifier.align(Alignment.Center).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when {
-                !allowed -> SkyButton(onClick = {
-                    if (useSettings) {
-                        val uri = Uri.fromParts("package", context.packageName, null)
-                        try {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
-                        } catch (_: ActivityNotFoundException) {
-                            useSettings = false
-                            model.showMessage("Настройки недоступны")
-                        }
-                    } else permission.launch(Manifest.permission.CAMERA)
-                }) {
-                    Text(if (useSettings) "Открыть настройки" else "Разрешить камеру")
-                }
-                error != null -> {
-                    Text(
-                        requireNotNull(error),
-                        Modifier.background(Color(0xCC000000), MaterialTheme.shapes.large)
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (!ready && chosen?.primary == true) {
-                        SkyTonalButton(onClick = { refresh++ }) { Text("Повторить") }
-                    } else if (!ready && chosen?.primary == false) {
-                        available.firstOrNull(Lens::primary)?.let { primary ->
-                            SkyTonalButton(
-                                onClick = { model.preferences.chooseLens(primary.id) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text("На основную") }
-                        }
+        if (!allowed) {
+            SkyButton(modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp), onClick = {
+                if (useSettings) {
+                    val uri = Uri.fromParts("package", context.packageName, null)
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+                    } catch (_: ActivityNotFoundException) {
+                        useSettings = false
+                        model.showMessage("Настройки недоступны")
                     }
-                }
-                lenses != null && available.isEmpty() -> {
-                    Text("Камера недоступна", color = Color.White)
-                    SkyTonalButton(onClick = { refresh++ }) { Text("Повторить") }
-                }
+                } else permission.launch(Manifest.permission.CAMERA)
+            }) {
+                Text(if (useSettings) "Открыть настройки" else "Разрешить камеру")
             }
         }
 
@@ -321,9 +300,25 @@ internal fun CaptureScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (shortViewport) 4.dp else 8.dp),
         ) {
-            if (chosen != null) {
+            val problem = when {
+                !allowed || shotPending || !model.canSwitchDraft -> null
+                lenses?.isEmpty() == true -> "Камера недоступна"
+                else -> error
+            }
+            if (problem != null) {
+                Text(
+                    problem,
+                    Modifier.background(Color(0xCC000000), MaterialTheme.shapes.large)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            val recover = problem != null && canRecover()
+            if (chosen != null || recover) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (available.size > 1) {
+                    if (chosen != null && available.size > 1) {
                         SkyTonalButton(
                             onClick = { if (!shotPending) onLensSheet(true) },
                             enabled = !shotPending && !model.busy && review == null,
@@ -338,7 +333,18 @@ internal fun CaptureScreen(
                             Icon(Icons.Filled.KeyboardArrowDown, "Выбор камеры")
                         }
                     }
-                    if (model.canSwitchCaptureMode) {
+                    if (recover) {
+                        val primary = available.firstOrNull { it.primary && it.id != chosen?.id }
+                        SkyTonalButton(
+                            onClick = {
+                                // The preview may have resumed or accepted a shot since composition.
+                                if (canRecover()) {
+                                    if (primary == null) refresh++ else model.preferences.chooseLens(primary.id)
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(if (primary == null) "Повторить" else "На основную") }
+                    } else if (model.canSwitchCaptureMode) {
                         Box {
                             SkyTonalButton(
                                 onClick = { modeMenu = true }, enabled = cameraReady,

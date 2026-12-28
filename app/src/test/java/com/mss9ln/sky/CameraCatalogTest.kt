@@ -7,6 +7,17 @@ import org.junit.Test
 
 class CameraCatalogTest {
     @Test
+    fun cannotRestartCameraDuringRetryExposureOrWhileSaving() {
+        assertTrue(canRecoverCamera(ready = false, shotPending = false, canSwitchDraft = true))
+        // A recoverable JPEG error returns the preview to ready. The next shot takes ownership
+        // immediately, before Camera2 posts ready=false, then hands it to the document writer.
+        assertFalse(canRecoverCamera(ready = true, shotPending = false, canSwitchDraft = true))
+        assertFalse(canRecoverCamera(ready = true, shotPending = true, canSwitchDraft = true))
+        assertFalse(canRecoverCamera(ready = false, shotPending = true, canSwitchDraft = true))
+        assertFalse(canRecoverCamera(ready = false, shotPending = false, canSwitchDraft = false))
+    }
+
+    @Test
     fun limitsPreviewBandwidthWithoutChangingTheStillOrItsAspect() {
         val small = 640 to 480
         val large = 1280 to 960
