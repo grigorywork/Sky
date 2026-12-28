@@ -53,8 +53,8 @@ internal class DocumentExporter(private val store: DocumentStore, private val ca
         uri: Uri,
         pages: List<Page>,
         request: ExportRequest,
-        payload: File? = null,
-        resume: Boolean = false,
+        payload: File?,
+        resume: Boolean,
     ) {
         try {
             if (payload == null) {

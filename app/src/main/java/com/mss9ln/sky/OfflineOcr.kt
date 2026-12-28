@@ -11,6 +11,7 @@ import com.tom_roush.pdfbox.util.Matrix
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -43,7 +44,7 @@ internal class OfflineOcr(private val context: Context) {
         }
     }
 
-    fun open(pdf: PDDocument, checkpoint: () -> Unit = {}): TextLayer {
+    fun open(pdf: PDDocument, checkpoint: () -> Unit): TextLayer {
         val font = context.assets.open("ocr/DejaVuSans.ttf").use { PDType0Font.load(pdf, it, true) }
         return TextLayer(engine(checkpoint), font)
     }
@@ -80,28 +81,24 @@ internal class OfflineOcr(private val context: Context) {
     private fun copyModel(name: String, target: File, checkpoint: () -> Unit) {
         context.assets.open("ocr/tessdata/$name").use { input ->
             target.outputStream().use { output ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    checkpoint()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                }
+                input.readChunks(checkpoint, output::write)
             }
+        }
+    }
+
+    private inline fun InputStream.readChunks(checkpoint: () -> Unit, consume: (ByteArray, Int, Int) -> Unit) {
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            checkpoint()
+            val count = read(buffer)
+            if (count < 0) return
+            consume(buffer, 0, count)
         }
     }
 
     private fun File.digest(checkpoint: () -> Unit): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        inputStream().buffered().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                checkpoint()
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
+        inputStream().use { it.readChunks(checkpoint, digest::update) }
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
