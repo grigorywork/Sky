@@ -145,22 +145,19 @@ internal fun CaptureScreen(
         gate.retry()
         val analysis = CameraAnalysis()
         var lastFrame = camera.frameNumber
-        var lastSampleAt = android.os.SystemClock.elapsedRealtime()
         try {
             while (isActive) {
                 delay(340)
                 val frameNumber = camera.frameNumber
-                if (!canCapture()) {
-                    gate.retry()
+                if (!canCapture()) continue
+                if (frameNumber == lastFrame) {
+                    gate.missedFrame()
                     continue
                 }
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastSampleAt > 1_000L) gate.retry()
-                if (frameNumber == lastFrame) continue
                 lastFrame = frameNumber
-                lastSampleAt = now
                 val sample = analysis.sample(camera)
-                if (sample == null || !canCapture()) gate.retry()
+                if (!canCapture()) continue
+                if (sample == null) gate.missedFrame()
                 else if (gate.ready(sample)) capture()
             }
         } finally {

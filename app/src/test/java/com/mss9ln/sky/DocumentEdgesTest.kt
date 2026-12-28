@@ -130,6 +130,22 @@ class DocumentEdgesTest {
 
 
     @Test
+    fun slowPreviewCountsOnlyNewFramesAndRearmsAfterAStall() {
+        val sheet = CaptureSample.from(sample(inverted = false), width, height)
+        val gate = AutoCaptureGate()
+        repeat(2) { assertFalse(gate.ready(sheet)) }
+        repeat(3) { gate.missedFrame() }
+        repeat(2) {
+            assertFalse(gate.ready(sheet))
+            repeat(2) { gate.missedFrame() }
+        }
+        assertTrue(gate.ready(sheet))
+        gate.noteCapture()
+        repeat(3) { gate.missedFrame() }
+        repeat(5) { assertFalse(gate.ready(sheet)) }
+    }
+
+    @Test
     fun resumingRequiresFreshFramesWithoutForgettingTheCapturedSheet() {
         val sheet = CaptureSample.from(sample(inverted = false), width, height)
         val blank = CaptureSample.from(IntArray(width * height), width, height)

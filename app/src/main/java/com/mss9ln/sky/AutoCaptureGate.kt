@@ -267,8 +267,16 @@ internal class AutoCaptureGate {
     private var stableReference: CaptureSample? = null
     private var stable = 0
     private var missing = 0
+    private var stalled = 0
+
+    // A slow copy or analysis can take longer than the sampling period on legacy devices.
+    // Count actual gaps in preview delivery, not time spent processing fresh frames.
+    fun missedFrame() {
+        if (++stalled >= 3) retry()
+    }
 
     fun ready(sample: CaptureSample): Boolean {
+        stalled = 0
         if (sample.outline == null) {
             resetStability()
             if (++missing >= 3) captured = null
@@ -297,6 +305,7 @@ internal class AutoCaptureGate {
 
     // A resumed stream must supply three fresh frames. Keep the last accepted sheet.
     fun retry() {
+        stalled = 0
         missing = 0
         resetStability()
     }
