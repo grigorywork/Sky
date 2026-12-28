@@ -14,6 +14,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.UUID
+import java.util.concurrent.CancellationException
 
 internal class DocumentStore(directory: File) {
     private val sources = File(directory, "sources").apply { mkdirs() }
@@ -186,7 +187,7 @@ internal class DocumentStore(directory: File) {
                 input.use { copyOriginal(it, original) }
                 when {
                     PageImages.isImage(original) -> listOf(Page(original.name))
-                    resolver.getType(uri) == "application/pdf" || hasPdfHeader(original) -> readPdf(original)
+                    hasPdfHeader(original) || resolver.declaresPdf(uri) -> readPdf(original)
                     else -> throw ImportError("Фото не открывается")
                 }
             }.also { index.syncSources() }
@@ -213,6 +214,15 @@ internal class DocumentStore(directory: File) {
     )
 
     private fun Crop.toJson() = JSONArray(listOf(left, top, right, bottom))
+
+    private fun ContentResolver.declaresPdf(uri: Uri): Boolean = try {
+        getType(uri) == "application/pdf"
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: RuntimeException) {
+        // A provider can allow reading the stream but deny access to its metadata.
+        false
+    }
 
     private fun hasPdfHeader(file: File): Boolean {
         val header = ByteArray(1024)

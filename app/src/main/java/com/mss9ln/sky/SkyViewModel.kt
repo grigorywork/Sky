@@ -405,18 +405,19 @@ internal class SkyViewModel(
 
     fun import(add: Boolean) {
         val request = pendingImport ?: return
-        if (!canEdit()) return
+        if (!readyForImport) return
         cancelImport()
         val existing = pages
         val sourceDraft = activeDraft
-        val newDocument = !add && existing.isNotEmpty()
+        // An unreadable index can still own originals. Even a restored append must leave them untouched.
+        val newDocument = failedLoad || (!add && existing.isNotEmpty())
         task("Файл не открылся") {
             val opened = withContext(Dispatchers.IO) {
                 val id = if (newDocument) draftLibrary.create() else sourceDraft
                 try {
                     val destination = if (newDocument) draftLibrary.open(id) else store
                     val imported = destination.import(application.contentResolver, request.uris)
-                    val result = if (add) existing.withPagesAfter(request.after, imported) else imported
+                    val result = if (newDocument) imported else existing.withPagesAfter(request.after, imported)
                     val selected = imported.first().id
                     destination.save(result, imported)
                     if (newDocument) draftLibrary.activate(id, selected, result.size)
