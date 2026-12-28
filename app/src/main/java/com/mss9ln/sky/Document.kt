@@ -85,6 +85,10 @@ internal fun completePhotoSources(pages: List<Page>): Set<String> = pages.asSequ
     .filterValues { Crop.Full in it || (Crop.LeftHalf in it && Crop.RightHalf in it) }
     .keys
 
+// Only originals no longer referenced by any page may be discarded after Undo expires.
+internal fun List<Page>.sourcesRemovedBy(result: List<Page>): Set<String> =
+    mapTo(mutableSetOf(), Page::source) - result.mapTo(mutableSetOf(), Page::source)
+
 internal fun List<Page>.withPagesAfter(anchor: String?, added: List<Page>): List<Page> {
     if (anchor == null) return this + added
     val position = indexOfFirst { it.id == anchor }

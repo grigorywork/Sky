@@ -7,6 +7,18 @@ import org.junit.Test
 
 class DocumentTest {
     @Test
+    fun undoCanDiscardOnlyTheLastReferenceToAReplacedOriginal() {
+        val spread = capturedPages("book", book = true)
+        val oneRetake = listOf(Page("new", id = spread.first().id), spread.last())
+        assertTrue(spread.sourcesRemovedBy(oneRetake).isEmpty())
+        assertEquals(setOf("new"), oneRetake.sourcesRemovedBy(spread))
+        val bothRetaken = listOf(oneRetake.first(), Page("other", id = spread.last().id))
+        assertEquals(setOf("book"), oneRetake.sourcesRemovedBy(bothRetaken))
+        val pdf = listOf(Page("pdf", pdfIndex = 0), Page("pdf", pdfIndex = 1))
+        assertTrue(pdf.sourcesRemovedBy(pdf.take(1)).isEmpty())
+    }
+
+    @Test
     fun rotatingCroppedPageKeepsTheSameContent() {
         val source = Page("scan", crop = Crop(.12f, .22f, .73f, .91f))
         val rotated = source.rotate()

@@ -182,7 +182,10 @@ internal class SkyViewModel(
     var pendingExport by mutableStateOf(ExportRequest.restore(savedState[EXPORT_REQUEST]))
         private set
     var screen by mutableStateOf(
-        if (pendingImport != null || pendingExport != null || pendingAppendAfter != null) SkyScreen.EDITOR else SkyScreen.CAMERA,
+        // After process death never silently turn a retake or insertion into automatic capture.
+        if (pendingImport != null || pendingExport != null || pendingAppendAfter != null ||
+            savedState.get<String>(EDITOR_CAMERA) == activeDraft
+        ) SkyScreen.EDITOR else SkyScreen.CAMERA,
     )
         private set
     var editingToolsOpen by mutableStateOf(false)
@@ -312,6 +315,7 @@ internal class SkyViewModel(
         cameraInsertAfter = null
         cardBackSide = false
         cameraBack = false
+        savedState.remove<String>(EDITOR_CAMERA)
         screen = destination
     }
 
@@ -321,12 +325,14 @@ internal class SkyViewModel(
 
     fun showAddPage() {
         show(SkyScreen.CAMERA)
+        savedState[EDITOR_CAMERA] = activeDraft
         cameraBack = true
         cameraInsertAfter = selection
     }
 
     fun showReplacement() {
         replacement = selection ?: return
+        savedState[EDITOR_CAMERA] = activeDraft
         cameraBack = true
         screen = SkyScreen.CAMERA
     }
@@ -439,12 +445,20 @@ internal class SkyViewModel(
         val replaceId = replacement
         val anchor = cameraInsertAfter
         val existing = pages
-        val replace = existing.any { it.id == replaceId }
+        val replace = replaceId != null
+        if (replace && existing.none { it.id == replaceId }) {
+            file.delete()
+            onFailed()
+            backFromCamera()
+            message = "Страница не найдена"
+            return
+        }
         val card = !replace && mode == CaptureMode.CARD
         val returnToEditor = replace || card && cardBackSide
         val detect = preferences.autoCrop && mode in listOf(CaptureMode.PAGE, CaptureMode.CARD)
         val gallery = preferences.galleryCopies
         task("Фото не сохранилось", onError = onFailed) {
+            var retake: EditUndo? = null
             var galleryInput: InputStream? = null
             var preview: Bitmap? = null
             try {
@@ -474,7 +488,14 @@ internal class SkyViewModel(
                     } else {
                         existing.withPagesAfter(anchor, processed)
                     }
-                    store.save(result, processed)
+                    val keep = if (replace) existing.sourcesRemovedBy(result) else emptySet()
+                    val durable = store.save(result, processed, keep)
+                    if (replace) {
+                        retake = EditUndo(
+                            "Страница заменена", existing, result, replaceId, store,
+                            if (durable) keep else emptySet(),
+                        )
+                    }
                     if (gallery) {
                         // Hold the original open even if the user deletes its page before the gallery copy finishes.
                         galleryInput = runCatching { source.inputStream() }.getOrNull()
@@ -483,6 +504,7 @@ internal class SkyViewModel(
                 }
                 val first = images.first()
                 pages = next
+                lastUndo = retake
                 selection = if (replace) replaceId else first.id
                 rememberDraftPosition()
                 if (anchor != null && cameraInsertAfter == anchor) cameraInsertAfter = images.last().id
@@ -616,11 +638,10 @@ internal class SkyViewModel(
         val remaining = pages.filterNot { it.id in ids }
         val retained = selection?.takeIf { id -> remaining.any { it.id == id } }
         val next = retained ?: remaining.getOrNull(oldIndex.coerceIn(0, maxOf(0, remaining.lastIndex)))?.id
-        val removedSources = pages.mapTo(mutableSetOf(), Page::source) - remaining.mapTo(mutableSetOf(), Page::source)
         update(
             remaining, next,
             undoMessage = if (ids.size == 1) "Страница удалена" else "Страницы удалены",
-            keepSources = removedSources,
+            keepSources = pages.sourcesRemovedBy(remaining),
         )
     }
 
@@ -808,6 +829,7 @@ internal class SkyViewModel(
     }
 
     private companion object {
+        const val EDITOR_CAMERA = "camera.editorDraft"
         const val IMPORT_REQUEST = "picker.import"
         const val APPEND_AFTER = "picker.appendAfter"
         const val EXPORT_REQUEST = "picker.export"
